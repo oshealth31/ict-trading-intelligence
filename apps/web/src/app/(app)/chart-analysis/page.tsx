@@ -1,24 +1,21 @@
 "use client";
 
 import clsx from "clsx";
-import { useEffect, useMemo, useState } from "react";
-import { ChevronRight, ImageUp } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ImageUp } from "lucide-react";
 import { timeframesFor } from "@ict/core";
+import { analyze, multiTimeframe, type Analysis, type MultiTimeframe } from "@ict/ict-engine";
 import { NATIVE_GRANULARITY, type DiscoveredInstrument } from "@ict/market-data";
 import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
 import { api, openTickStream, type CandlesResponse } from "@/lib/api";
 import { demoChart, instrumentsFor } from "@/lib/demo-view";
+import { buildOverlays, type Layer } from "@/lib/overlays";
 import { CandleChart, type LiveFeed } from "@/components/candle-chart";
+import { EvidencePanel, LayerToggles, MtfPanel, StructureSummary } from "@/components/analysis-panels";
 import { Badge, Card, PageHeader, ProvenanceTag, StageNotice } from "@/components/ui";
 
-const DETECTIONS = [
-  { name: "Buy-side liquidity", tf: "1H", rule: "Two swing highs within 0.1 × ATR(14)", confirmed: "When the second swing is confirmed (n = 2 bars later)", candles: "#142, #161" },
-  { name: "Sell-side liquidity", tf: "1H", rule: "Range low; swing low confirmed by fractal n = 2", confirmed: "Bar #98 + 2", candles: "#98" },
-  { name: "Bullish FVG", tf: "1H", rule: "Low of candle 3 > high of candle 1; size ≥ 0.25 × ATR", confirmed: "Close of candle 3", candles: "#120–#122" },
-  { name: "Bearish order block", tf: "1H", rule: "Last up-candle before displacement that broke structure", confirmed: "Close of breaking candle", candles: "#151 (OB), #153 (break)" },
-  { name: "Equilibrium (50%)", tf: "4H", rule: "Midpoint of last confirmed swing high and swing low", confirmed: "Both swings confirmed", candles: "Range #40–#161" },
-];
+const MTF_TFS = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
 
 function TimeframeBar({ tfs, tf, setTf }: { tfs: readonly string[]; tf: string; setTf: (t: string) => void }) {
   return (
@@ -30,14 +27,97 @@ function TimeframeBar({ tfs, tf, setTf }: { tfs: readonly string[]; tf: string; 
   );
 }
 
+function useLayers() {
+  const [layers, setLayers] = useState<Set<Layer>>(new Set(["fvg", "ob", "structure", "liquidity", "pd"]));
+  const toggle = (l: Layer) =>
+    setLayers((s) => {
+      const n = new Set(s);
+      if (n.has(l)) n.delete(l);
+      else n.add(l);
+      return n;
+    });
+  return { layers, toggle };
+}
+
+interface ViewProps {
+  header: ReactNode;
+  banner?: ReactNode;
+  footer: ReactNode;
+  bars: Array<{ time: number; open: number; high: number; low: number; close: number }> | null;
+  ticks?: Array<{ time: number; value: number }> | null;
+  analysis: Analysis | null;
+  mtf: MultiTimeframe | null;
+  mtfNote?: string | null;
+  decimals: number;
+  demo?: boolean;
+  live?: LiveFeed;
+  secondsPerBar?: number;
+  status?: ReactNode;
+}
+
+function AnalysisView(p: ViewProps) {
+  const { layers, toggle } = useLayers();
+  const [focus, setFocus] = useState<number | null>(null);
+  const overlays = useMemo(() => (p.analysis ? buildOverlays(p.analysis, layers) : undefined), [p.analysis, layers]);
+
+  return (
+    <>
+      <Card padded={false}>
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">{p.header}</div>
+        {!p.ticks && (
+          <div className="flex items-center gap-2 border-b border-line px-4 py-2">
+            <span className="text-[11px] text-faint">Overlays</span>
+            <LayerToggles layers={layers} toggle={toggle} />
+          </div>
+        )}
+        {p.banner}
+        <div className="px-2 py-2">
+          {p.status ??
+            (p.ticks ? (
+              <CandleChart points={p.ticks} decimals={p.decimals} live={p.live} />
+            ) : p.bars ? (
+              <CandleChart bars={p.bars} decimals={p.decimals} demo={p.demo} live={p.live} secondsPerBar={p.secondsPerBar} overlays={overlays} focusTime={focus} />
+            ) : null)}
+        </div>
+        <p className="border-t border-line px-4 py-2 text-[11px] text-faint">{p.footer}</p>
+      </Card>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-[1fr_360px]">
+        <div className="space-y-4">
+          {p.analysis ? (
+            <EvidencePanel analysis={p.analysis} decimals={p.decimals} onFocus={setFocus} />
+          ) : (
+            <Card><p className="text-[13px] text-muted">{p.ticks ? "ICT analysis runs on candles, not raw ticks." : "No analysis yet."}</p></Card>
+          )}
+          <Card title="Screenshot analysis">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="grid h-12 w-12 place-items-center rounded-lg border border-dashed border-line-strong"><ImageUp className="h-5 w-5 text-faint" /></div>
+              <p className="flex-1 text-xs text-muted">Upload a chart screenshot. Results will be labelled <span className="text-gold">AI VISUAL ESTIMATE</span> and never treated as exact prices or confirmed signals.</p>
+              <StageNotice stage="Stage 6">Connects with the AI analyst.</StageNotice>
+            </div>
+          </Card>
+        </div>
+        <div className="space-y-4">
+          {p.analysis && <StructureSummary analysis={p.analysis} decimals={p.decimals} />}
+          {p.mtf ? <MtfPanel mtf={p.mtf} decimals={p.decimals} note={p.mtfNote} /> : <Card title="Multi-timeframe (top-down)"><p className="text-xs text-muted">{p.mtfNote ?? "Loading timeframes…"}</p></Card>}
+        </div>
+      </div>
+    </>
+  );
+}
+
 function LiveChart() {
   const { market } = useMarket();
   const tfs = timeframesFor(market);
   const [list, setList] = useState<DiscoveredInstrument[]>([]);
-  const [symbol, setSymbol] = useState<string>("");
+  const [symbol, setSymbol] = useState("");
   const [tf, setTf] = useState("1H");
-  const [data, setData] = useState<CandlesResponse | null>(null);
+  const [series, setSeries] = useState<CandlesResponse | null>(null);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
   const [ticks, setTicks] = useState<Array<{ time: number; value: number }> | null>(null);
+  const [mtf, setMtf] = useState<MultiTimeframe | null>(null);
+  const [mtfNote, setMtfNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -68,11 +148,14 @@ function LiveChart() {
         ? api.ticks(symbol, 1000).then((r) => {
             if (!alive) return;
             setTicks(r.ticks.map((t) => ({ time: t.epoch, value: t.quote })));
-            setData(null);
+            setSeries(null);
+            setAnalysis(null);
           })
-        : api.candles(symbol, tf, 300).then((r) => {
+        : api.analysis(symbol, tf, 300).then((r) => {
             if (!alive) return;
-            setData(r);
+            setSeries(r.series);
+            setAnalysis(r.analysis);
+            setNotes(r.notes);
             setTicks(null);
           });
     job.catch((e: Error) => alive && setError(e.message)).finally(() => alive && setLoading(false));
@@ -81,61 +164,72 @@ function LiveChart() {
     };
   }, [symbol, tf]);
 
+  useEffect(() => {
+    if (!symbol) return;
+    let alive = true;
+    setMtf(null);
+    setMtfNote(null);
+    api
+      .mtf(symbol)
+      .then((r) => {
+        if (!alive) return;
+        setMtf(r.mtf);
+        setMtfNote([r.stale ? "Some timeframes use stored (stale) bars." : null, r.missing.length ? `Missing: ${r.missing.map((m) => m.timeframe).join(", ")}.` : null].filter(Boolean).join(" ") || null);
+      })
+      .catch((e: Error) => alive && setMtfNote(`Multi-timeframe view unavailable: ${e.message}`));
+    return () => {
+      alive = false;
+    };
+  }, [symbol]);
+
   const inst = list.find((i) => i.apiSymbol === symbol);
-  const decimals = data?.decimals ?? inst?.decimals ?? 5;
+  const decimals = series?.decimals ?? inst?.decimals ?? 5;
   const native = tf in NATIVE_GRANULARITY;
   const live: LiveFeed | undefined = useMemo(
-    () => (symbol && (native || tf === "Ticks") && data?.provenance !== "stale" ? { subscribe: (cb) => openTickStream([symbol], (t) => cb(t)) } : undefined),
-    [symbol, native, tf, data?.provenance],
+    () => (symbol && (native || tf === "Ticks") && series?.provenance !== "stale" ? { subscribe: (cb) => openTickStream([symbol], (t) => cb(t)) } : undefined),
+    [symbol, native, tf, series?.provenance],
   );
-  const lastBar = data?.candles.at(-1);
+  const lastBar = series?.candles.at(-1);
 
   return (
-    <Card padded={false}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-        <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="max-w-56 rounded-md border border-line bg-navy-950 px-2 py-1.5 text-[13px] outline-none">
-          {list.map((i) => <option key={i.apiSymbol} value={i.apiSymbol}>{i.name}</option>)}
-        </select>
-        <TimeframeBar tfs={tfs} tf={tf} setTf={setTf} />
-        <div className="ml-auto flex items-center gap-2">
-          {data && <ProvenanceTag p={data.provenance === "stale" ? "stale" : data.provenance === "aggregated" ? "aggregated" : "historical"} />}
-          {ticks && <Badge>RAW TICKS</Badge>}
-          {live && <Badge tone="bull">Live updates</Badge>}
-        </div>
-      </div>
-      {data?.warning && <p className="border-b border-line bg-gold-soft px-4 py-2 text-xs text-gold">{data.warning}</p>}
-      {data?.validation && (data.validation.removed > 0 || data.validation.warnings.length > 0) && (
-        <p className="border-b border-line px-4 py-2 text-xs text-muted">
-          Data check: {data.validation.removed} bar(s) removed, {data.validation.warnings.length} gap warning(s). {data.validation.warnings[0]?.detail ?? ""}
-        </p>
-      )}
-      <div className="px-2 py-2">
-        {error ? (
-          <div className="grid h-[420px] place-items-center text-center text-[13px] text-bear">{error}</div>
-        ) : loading && !data && !ticks ? (
-          <div className="grid h-[420px] place-items-center text-[13px] text-muted">Loading from Deriv…</div>
-        ) : ticks ? (
-          <CandleChart points={ticks} decimals={decimals} live={live} />
-        ) : data ? (
-          <CandleChart bars={data.candles} decimals={decimals} live={live} secondsPerBar={NATIVE_GRANULARITY[tf]} />
-        ) : null}
-      </div>
-      <p className="border-t border-line px-4 py-2 text-[11px] text-faint">
-        {tf === "W" || tf === "M"
-          ? "Weekly and monthly candles are aggregated from Deriv daily candles (weeks start Monday 00:00 UTC)."
-          : lastBar && !lastBar.complete
-            ? "The last bar is still forming; analysis will only use closed bars."
-            : "Candles as returned by Deriv."}{" "}
-        ICT overlays are added in Stage 4.
-      </p>
-    </Card>
+    <AnalysisView
+      header={
+        <>
+          <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="max-w-56 rounded-md border border-line bg-navy-950 px-2 py-1.5 text-[13px] outline-none">
+            {list.map((i) => <option key={i.apiSymbol} value={i.apiSymbol}>{i.name}</option>)}
+          </select>
+          <TimeframeBar tfs={tfs} tf={tf} setTf={setTf} />
+          <div className="ml-auto flex items-center gap-2">
+            {series && <ProvenanceTag p={series.provenance === "stale" ? "stale" : series.provenance === "aggregated" ? "aggregated" : "historical"} />}
+            {ticks && <Badge>RAW TICKS</Badge>}
+            {live && <Badge tone="bull">Live updates</Badge>}
+          </div>
+        </>
+      }
+      banner={
+        <>
+          {series?.warning && <p className="border-b border-line bg-gold-soft px-4 py-2 text-xs text-gold">{series.warning}</p>}
+          {notes.map((n) => <p key={n} className="border-b border-line px-4 py-2 text-xs text-muted">{n}</p>)}
+        </>
+      }
+      status={error ? <div className="grid h-[420px] place-items-center text-center text-[13px] text-bear">{error}</div> : loading && !series && !ticks ? <div className="grid h-[420px] place-items-center text-[13px] text-muted">Loading from Deriv…</div> : undefined}
+      bars={series?.candles ?? null}
+      ticks={ticks}
+      analysis={analysis}
+      mtf={mtf}
+      mtfNote={mtfNote}
+      decimals={decimals}
+      live={live}
+      secondsPerBar={NATIVE_GRANULARITY[tf]}
+      footer={`${tf === "W" || tf === "M" ? "Weekly and monthly candles are aggregated from Deriv daily candles. " : ""}${lastBar && !lastBar.complete ? "The last bar is still forming and is excluded from analysis. " : ""}Overlays show only what was known at the last closed bar.`}
+    />
   );
 }
 
-function DemoChartCard() {
+function DemoChart() {
   const { market } = useMarket();
   const instruments = instrumentsFor(market);
-  const tfs = timeframesFor(market);
+  const tfs = timeframesFor(market).filter((t) => t !== "Ticks");
   const [name, setName] = useState(instruments[0]!.name);
   const [tf, setTf] = useState("1H");
 
@@ -146,72 +240,52 @@ function DemoChartCard() {
   }, [market]);
 
   const inst = instruments.find((i) => i.name === name) ?? instruments[0]!;
-  const { series, levels } = useMemo(() => demoChart(inst.name, inst.price, inst.decimals, tf), [inst.name, inst.price, inst.decimals, tf]);
+  const { series, analysis } = useMemo(() => {
+    const s = demoChart(inst.name, inst.price, inst.decimals, tf).series;
+    return { series: s, analysis: analyze({ bars: s.candles, timeframe: tf }) };
+  }, [inst.name, inst.price, inst.decimals, tf]);
+  const mtf = useMemo(
+    () => multiTimeframe(MTF_TFS.map((t) => analyze({ bars: demoChart(inst.name, inst.price, inst.decimals, t).series.candles, timeframe: t }))),
+    [inst.name, inst.price, inst.decimals],
+  );
 
   return (
-    <Card padded={false}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
-        <select value={inst.name} onChange={(e) => setName(e.target.value)} className="rounded-md border border-line bg-navy-950 px-2 py-1.5 text-[13px] outline-none">
-          {instruments.map((i) => <option key={i.name}>{i.name}</option>)}
-        </select>
-        <TimeframeBar tfs={tfs} tf={tf} setTf={setTf} />
-        <div className="ml-auto flex flex-wrap gap-1.5 text-[11px]">
-          <Badge tone="bull">BSL</Badge><Badge tone="bear">SSL</Badge><Badge tone="accent">FVG</Badge><Badge tone="gold">OB</Badge><Badge>EQ</Badge>
-        </div>
-      </div>
-      <div className="px-2 py-2">
-        <CandleChart bars={series.candles} levels={levels} decimals={inst.decimals} demo />
-      </div>
-    </Card>
+    <AnalysisView
+      header={
+        <>
+          <select value={inst.name} onChange={(e) => setName(e.target.value)} className="rounded-md border border-line bg-navy-950 px-2 py-1.5 text-[13px] outline-none">
+            {instruments.map((i) => <option key={i.name}>{i.name}</option>)}
+          </select>
+          <TimeframeBar tfs={tfs} tf={tf} setTf={setTf} />
+          <div className="ml-auto"><ProvenanceTag p="demo" /></div>
+        </>
+      }
+      bars={series.candles}
+      analysis={analysis}
+      mtf={mtf}
+      mtfNote="Demo data: the real engine is running on generated candles."
+      decimals={inst.decimals}
+      demo
+      footer="Demo candles analysed by the real ICT engine. Sign in with the API running to analyse Deriv data."
+    />
   );
 }
 
 export default function ChartAnalysisPage() {
   const { mode, reason, feed } = useDataMode();
-  const [open, setOpen] = useState<string | null>(null);
-
   return (
     <>
       <PageHeader
         title="Chart analysis"
-        subtitle={mode === "live" ? (feed?.state === "connected" ? "Real Deriv candles with live tick updates." : `Signed in, but the Deriv feed is ${feed?.state ?? "not connected"}. Stored candles are shown if any exist, labelled stale.`) : `Showing demo data: ${reason ?? "checking connection"}.`}
-        actions={mode === "live" ? null : <ProvenanceTag p="demo" />}
+        subtitle={
+          mode === "live"
+            ? feed?.state === "connected"
+              ? "Real Deriv candles analysed with the ICT engine. Every label shows its evidence."
+              : `Signed in, but the Deriv feed is ${feed?.state ?? "not connected"}. Stored candles are analysed if any exist, labelled stale.`
+            : `Showing demo data: ${reason ?? "checking connection"}.`
+        }
       />
-      {mode === "live" ? <LiveChart /> : <DemoChartCard />}
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <Card title="Detected concepts" className="lg:col-span-2" padded={false}>
-          <div className="border-b border-line px-4 py-2 text-xs text-muted">Illustrative layout. Real detections arrive with the ICT engine in Stage 4.</div>
-          <ul className="divide-y divide-line">
-            {DETECTIONS.map((d) => (
-              <li key={d.name}>
-                <button onClick={() => setOpen(open === d.name ? null : d.name)} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px]">
-                  <ChevronRight className={clsx("h-4 w-4 text-faint transition-transform", open === d.name && "rotate-90")} />
-                  <span className="flex-1">{d.name}</span>
-                  <Badge>{d.tf}</Badge>
-                  <span className="text-xs text-accent">Inspect evidence</span>
-                </button>
-                {open === d.name && (
-                  <dl className="grid gap-1 px-11 pb-3 text-xs text-muted sm:grid-cols-[120px_1fr]">
-                    <dt className="text-faint">Rule</dt><dd>{d.rule}</dd>
-                    <dt className="text-faint">Confirmed at</dt><dd>{d.confirmed}</dd>
-                    <dt className="text-faint">Candles</dt><dd>{d.candles} (example)</dd>
-                  </dl>
-                )}
-              </li>
-            ))}
-          </ul>
-        </Card>
-        <Card title="Screenshot analysis">
-          <div className="grid place-items-center gap-2 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center">
-            <ImageUp className="h-6 w-6 text-faint" />
-            <div className="text-[13px] text-muted">Upload a chart screenshot</div>
-            <button disabled className="rounded-md border border-line px-3 py-1 text-xs text-faint">Choose image</button>
-          </div>
-          <p className="mt-3 text-xs text-muted">Results will be labelled <span className="text-gold">AI VISUAL ESTIMATE</span> and never treated as exact prices or confirmed signals.</p>
-          <div className="mt-3"><StageNotice stage="Stage 6">Screenshot analysis connects with the AI analyst.</StageNotice></div>
-        </Card>
-      </div>
+      {mode === "live" ? <LiveChart /> : <DemoChart />}
     </>
   );
 }

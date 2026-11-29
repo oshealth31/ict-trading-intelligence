@@ -20,7 +20,7 @@ describe("API with a mock Deriv feed", () => {
     server = await startMockDeriv();
     provider = new DerivClient({ url: server.url, backoffBaseMs: 5, backoffMaxMs: 10, unavailableAfter: 2, requestTimeoutMs: 1000, now: () => 1_800_000_030_000 });
     auth = { adminEmail: "admin@example.com", adminPasswordHash: await hash(PASSWORD, { algorithm: 2 }), sessionSecret: "x".repeat(40) };
-    app = buildApp({ provider, store, auth, storeKind: "memory" });
+    app = buildApp({ provider, store, auth, storeKind: "memory", seriesCacheMs: 0 });
   });
   afterAll(async () => {
     provider.close();
@@ -89,6 +89,28 @@ describe("API with a mock Deriv feed", () => {
     expect(r.json().code).toBe("InvalidSymbol");
   });
 
+  it("analyses closed bars only and returns evidence-backed detections", async () => {
+    const r = await app.inject({ method: "GET", url: "/analysis?symbol=R_75&tf=5M&count=60", headers: { cookie } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.market).toBe("deriv");
+    expect(body.analysis.engineVersion).toBe("0.4.0");
+    const closed = body.series.candles.filter((c: { complete: boolean }) => c.complete);
+    expect(body.analysis.barCount).toBe(closed.length);
+    expect(body.analysis.asOf).toBe(closed.at(-1).time);
+    expect(body.notes.join(" ")).toMatch(/chart-based/);
+    for (const d of body.analysis.detections) expect(d.evidence.rule).toBeTruthy();
+  });
+
+  it("builds a multi-timeframe view with top-down steps", async () => {
+    const r = await app.inject({ method: "GET", url: "/analysis/mtf?symbol=frxEURUSD", headers: { cookie } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.market).toBe("forex");
+    expect(body.mtf.views.map((v: { timeframe: string }) => v.timeframe)).toEqual(["M", "W", "D", "4H", "1H", "15M", "5M", "1M"]);
+    expect(body.mtf.steps).toHaveLength(10);
+  });
+
   it("serves stored bars labelled stale when the feed goes down, and 503 when nothing is stored", async () => {
     await server.close();
     // Wait for the client to give up.
@@ -101,7 +123,7 @@ describe("API with a mock Deriv feed", () => {
     expect(stale.json()).toMatchObject({ provenance: "stale", source: "storage" });
     expect(stale.json().warning).toMatch(/Feed unavailable/);
 
-    const none = await app.inject({ method: "GET", url: "/candles?symbol=R_75&tf=1H", headers: { cookie } });
+    const none = await app.inject({ method: "GET", url: "/candles?symbol=R_75&tf=2H", headers: { cookie } });
     expect(none.statusCode).toBe(503);
     expect(none.json().provenance).toBe("unavailable");
   });

@@ -1,7 +1,9 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import { MARKET_FEATURES, isMarketKind } from "@ict/core";
-import { ProviderError, isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
+import { isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
+import { analyze, keyLevels, multiTimeframe } from "@ict/ict-engine";
+import { createSeriesLoader } from "./series";
 import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
 
@@ -15,6 +17,8 @@ export interface AppDeps {
   /** Re-discover instruments when the stored list is older than this. */
   instrumentsMaxAgeMs?: number;
   sseHeartbeatMs?: number;
+  /** Short cache for candle loads (0 disables). */
+  seriesCacheMs?: number;
 }
 
 declare module "fastify" {
@@ -24,6 +28,7 @@ declare module "fastify" {
 }
 
 const PUBLIC_ROUTES = new Set(["/health", "/auth/login", "/auth/logout"]);
+const SYMBOL_RE = /^\w{2,30}$/;
 
 /**
  * API for Stage 3. Every price it returns is labelled with where it came
@@ -36,6 +41,7 @@ export function buildApp(deps: AppDeps) {
   const now = deps.now ?? (() => Date.now());
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
+  const loadSeries = createSeriesLoader(deps.provider, deps.store, { cacheMs: deps.seriesCacheMs ?? 20_000 });
 
   app.register(cookie);
   app.decorateRequest("user", null);
@@ -87,7 +93,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get("/health", async () => ({
     status: "ok",
-    stage: 3,
+    stage: 4,
     mode: "analysis-only",
     feed: deps.provider.status(),
     storage: deps.storeKind,
@@ -136,31 +142,71 @@ export function buildApp(deps: AppDeps) {
   app.get<{ Querystring: { symbol?: string; tf?: string; count?: string } }>("/candles", async (req, reply) => {
     const { symbol, tf = "1H" } = req.query;
     const count = Math.min(5000, Math.max(1, Number(req.query.count ?? 300) || 300));
-    if (!symbol || !/^\w{2,30}$/.test(symbol)) return reply.code(400).send({ error: "symbol is required (provider symbol, e.g. frxEURUSD)" });
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required (provider symbol, e.g. frxEURUSD)" });
     if (!isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}` });
-    try {
-      const series = await deps.provider.getCandles(symbol, tf, { count });
-      const kind = series.kind === "aggregated" ? "aggregated" : "historical";
-      await deps.store.upsertCandles(symbol, tf, kind, deps.provider.name, series.candles).catch(() => 0);
-      return { ...series, provenance: kind, source: "provider" };
-    } catch (e) {
-      const reason = e instanceof Error ? e.message : String(e);
-      if (e instanceof ProviderError && !["unavailable", "disconnected", "timeout"].includes(e.code)) {
-        return reply.code(400).send({ error: reason, code: e.code });
+    const r = await loadSeries(symbol, tf, count);
+    if (!r.ok) return reply.code(r.status).send(r.body);
+    return r.data;
+  });
+
+  // ---------- ICT analysis ----------
+
+  /** Key levels need intraday bars with exact day boundaries: built from 1H. */
+  async function keyLevelsFor(symbol: string, market: "forex" | "deriv", tf: string) {
+    const r = await loadSeries(symbol, "1H", 24 * 21);
+    if (!r.ok) return { levels: [], note: "Key levels unavailable (no 1H data)." };
+    const closed = r.data.candles.filter((c) => c.complete);
+    return { levels: keyLevels(closed, market === "forex" ? "forex-ny-17" : "utc", 3600, tf), note: null };
+  }
+
+  function marketOf(symbol: string, market?: string): "forex" | "deriv" {
+    if (market === "forex" || market === "deriv") return market;
+    return symbol.startsWith("frx") ? "forex" : "deriv";
+  }
+
+  app.get<{ Querystring: { symbol?: string; tf?: string; count?: string; market?: string } }>("/analysis", async (req, reply) => {
+    const { symbol, tf = "1H" } = req.query;
+    const count = Math.min(2000, Math.max(50, Number(req.query.count ?? 300) || 300));
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    if (!isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}` });
+    const market = marketOf(symbol, req.query.market);
+    const r = await loadSeries(symbol, tf, count);
+    if (!r.ok) return reply.code(r.status).send(r.body);
+    // Only closed bars are analysed; the forming bar is shown but never used.
+    const closed = r.data.candles.filter((c) => c.complete);
+    const keys = await keyLevelsFor(symbol, market, tf);
+    const analysis = analyze({ bars: closed, timeframe: tf, keyLevels: keys.levels });
+    return { series: r.data, analysis, market, notes: [keys.note, market === "deriv" ? "Synthetic index: liquidity levels are chart-based, not verified orders; no Forex sessions apply." : null].filter(Boolean) };
+  });
+
+  app.get<{ Querystring: { symbol?: string; market?: string } }>("/analysis/mtf", async (req, reply) => {
+    const { symbol } = req.query;
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const market = marketOf(symbol, req.query.market);
+    const tfs = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
+    const keys = await keyLevelsFor(symbol, market, "key");
+    const results = [];
+    const missing: Array<{ timeframe: string; error: unknown }> = [];
+    let stale = false;
+    for (const tf of tfs) {
+      const r = await loadSeries(symbol, tf, tf === "M" ? 60 : tf === "W" ? 104 : 300);
+      if (!r.ok) {
+        missing.push({ timeframe: tf, error: r.body.error });
+        continue;
       }
-      const stored = await deps.store.getCandles(symbol, tf, count);
-      if (!stored.candles.length) return reply.code(503).send({ error: "Market data unavailable and nothing stored for this request.", detail: reason, provenance: "unavailable" });
-      return {
-        symbol,
-        timeframe: tf,
-        kind: stored.kind,
-        candles: stored.candles,
-        provenance: "stale",
-        source: "storage",
-        storedAt: stored.lastIngestedAt?.toISOString() ?? null,
-        warning: `Feed unavailable (${reason}). Showing stored bars only; the latest bars may be missing.`,
-      };
+      if (r.data.provenance === "stale") stale = true;
+      results.push(analyze({ bars: r.data.candles.filter((c) => c.complete), timeframe: tf, keyLevels: keys.levels }));
     }
+    if (!results.length) return reply.code(503).send({ error: "No timeframe could be loaded.", missing });
+    const mtf = multiTimeframe(results);
+    return {
+      symbol,
+      market,
+      mtf,
+      perTimeframe: results.map((a) => ({ timeframe: a.timeframe, asOf: a.asOf, trend: a.trend, dealingRange: a.dealingRange, liquidityTargets: a.liquidityTargets })),
+      missing,
+      stale,
+    };
   });
 
   app.get<{ Querystring: { symbol?: string; count?: string } }>("/ticks", async (req, reply) => {

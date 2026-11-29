@@ -10,8 +10,9 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | --- | --- | --- |
 | 1 | Audit and architecture | Done |
 | 2 | UI/UX foundation with labelled demo data | Done |
-| 3 | Market data (Deriv), storage, sign-in | **Done (awaiting approval)** |
-| 4–10 | ICT engine, models, AI analyst, risk, calendar/alerts, backtesting/journal, hardening | Planned |
+| 3 | Market data (Deriv), storage, sign-in | Done |
+| 4 | ICT analysis engine, overlays, multi-timeframe | **Done (awaiting approval)** |
+| 5–10 | Models, AI analyst, risk, calendar/alerts, backtesting/journal, hardening | Planned |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
 
 ## Demo data policy
@@ -29,6 +30,7 @@ apps/
 packages/
   core/         Shared types: markets, instruments, pip maths, provenance, sessions
   market-data/  Deriv client, validation, aggregation, instrument discovery
+  ict-engine/   ICT detection rules, dealing range, multi-timeframe bias (no UI)
   demo-data/    Seeded demo datasets for interface design only
 docs/           Data rules, assumptions and limitations
 ```
@@ -51,7 +53,7 @@ pnpm --filter @ict/api dev
 pnpm --filter @ict/web dev
 ```
 
-Screens that already use real data (Live Market, Chart Analysis) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md).
+Screens that already use real data (Live Market, Chart Analysis) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md) and [docs/ict-detection-rules.md](docs/ict-detection-rules.md).
 
 Copy `.env.example` to `.env` for later stages. **Never commit `.env`** — this repository is public.
 

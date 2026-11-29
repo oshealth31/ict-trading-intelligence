@@ -15,7 +15,8 @@ export interface MockDeriv {
   close(): Promise<void>;
 }
 
-export async function startMockDeriv(port = 0): Promise<MockDeriv> {
+export async function startMockDeriv(port = 0, opts: { endEpoch?: () => number } = {}): Promise<MockDeriv> {
+  const endEpoch = opts.endEpoch ?? (() => 1_800_000_000);
   const wss = new WebSocketServer({ port });
   await new Promise<void>((r) => wss.once("listening", () => r()));
   const actualPort = (wss.address() as { port: number }).port;
@@ -51,11 +52,14 @@ export async function startMockDeriv(port = 0): Promise<MockDeriv> {
       if (req.ticks_history && req.style === "candles") {
         const g = Number(req.granularity ?? 60);
         const count = Number(req.count ?? 10);
-        const end = 1_800_000_000 - (1_800_000_000 % g);
+        const e0 = endEpoch();
+        const end = e0 - (e0 % g);
         const candles = Array.from({ length: count }, (_, i) => {
           const epoch = end - (count - 1 - i) * g;
-          const o = 100 + i;
-          return { epoch, open: o, high: o + 2, low: o - 1, close: o + 1 };
+          // Gentle zigzag so structure tools have something to find.
+          const o = 100 + i * 0.2 + 6 * Math.sin(i / 7);
+          const c = 100 + (i + 1) * 0.2 + 6 * Math.sin((i + 1) / 7);
+          return { epoch, open: o, high: Math.max(o, c) + 0.5, low: Math.min(o, c) - 0.5, close: c };
         });
         return send({ msg_type: "candles", candles, pip_size: 2 });
       }

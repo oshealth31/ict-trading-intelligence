@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { BoxesPrimitive } from "./box-primitive";
+import type { Overlays } from "@/lib/overlays";
 import {
   CandlestickSeries,
   ColorType,
@@ -8,7 +10,9 @@ import {
   LineSeries,
   LineStyle,
   createChart,
+  createSeriesMarkers,
   createTextWatermark,
+  type IChartApi,
   type ISeriesApi,
   type UTCTimestamp,
 } from "lightweight-charts";
@@ -52,6 +56,8 @@ export function CandleChart({
   demo = false,
   live,
   secondsPerBar,
+  overlays,
+  focusTime,
 }: {
   bars?: Bar[];
   /** Tick mode: a line through raw tick prices. */
@@ -62,8 +68,12 @@ export function CandleChart({
   demo?: boolean;
   live?: LiveFeed;
   secondsPerBar?: number;
+  overlays?: Overlays;
+  /** Scrolls the chart to show this bar time. */
+  focusTime?: number | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
 
   useEffect(() => {
     const el = ref.current;
@@ -100,6 +110,18 @@ export function CandleChart({
       for (const l of levels) {
         candleSeries.createPriceLine({ price: l.price, color: LEVEL_COLOR[l.kind], lineWidth: 1, lineStyle: l.kind === "pd" ? LineStyle.Dotted : LineStyle.Dashed, axisLabelVisible: true, title: l.label });
       }
+      if (overlays) {
+        const boxes = new BoxesPrimitive();
+        candleSeries.attachPrimitive(boxes);
+        boxes.setBoxes(overlays.boxes);
+        for (const l of overlays.lines) {
+          candleSeries.createPriceLine({ price: l.price, color: l.color, lineWidth: 1, lineStyle: l.dotted ? LineStyle.Dotted : LineStyle.Dashed, axisLabelVisible: true, title: l.label });
+        }
+        createSeriesMarkers(
+          candleSeries,
+          overlays.markers.map((m) => ({ ...m, time: m.time as UTCTimestamp })),
+        );
+      }
     }
 
     if (demo) {
@@ -113,6 +135,7 @@ export function CandleChart({
       });
     }
     chart.timeScale().fitContent();
+    chartRef.current = chart;
 
     // Live updates: fold each tick into the current bar (or extend the line).
     let unsubscribe: (() => void) | undefined;
@@ -137,9 +160,18 @@ export function CandleChart({
 
     return () => {
       unsubscribe?.();
+      chartRef.current = null;
       chart.remove();
     };
-  }, [bars, points, levels, decimals, height, demo, live, secondsPerBar]);
+  }, [bars, points, levels, decimals, height, demo, live, secondsPerBar, overlays]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !focusTime || !bars?.length) return;
+    const idx = bars.findIndex((b) => b.time >= focusTime);
+    if (idx < 0) return;
+    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, idx - 40), to: Math.min(bars.length + 5, idx + 25) });
+  }, [focusTime, bars]);
 
   return <div ref={ref} style={{ height }} className="w-full" />;
 }

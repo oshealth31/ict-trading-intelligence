@@ -24,7 +24,8 @@ function Field({ label, value, tone }: { label: string; value: string | null; to
   );
 }
 
-export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: ModelResult; instrument: string; decimals: number; demo?: boolean; derivStatus?: string }) {
+export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: ModelResult & { risk?: unknown }; instrument: string; decimals: number; demo?: boolean; derivStatus?: string }) {
+  const risk = r.risk as { lots?: number; riskAmount?: number; riskPct?: number; note?: string } | undefined;
   const noTrade = r.status === "No trade";
   const [open, setOpen] = useState(!noTrade && r.status !== "Waiting for setup");
   const p = r.plan;
@@ -56,6 +57,8 @@ export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: M
               {p.targets.map((t, i) => (
                 <Field key={i} label={`TP${i + 1} · ${t.label}`} value={fp(t.price)} tone="bull" />
               ))}
+              {risk?.lots !== undefined && <Field label="Position size (your rules)" value={`${risk.lots.toFixed(2)} lots · ${risk.riskPct}%`} />}
+              {risk?.note && <Field label="Position size" value={risk.note} />}
             </div>
           )}
           <div>

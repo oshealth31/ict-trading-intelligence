@@ -18,6 +18,7 @@
     "@ict/ict-engine": "workspace:*",
     "@ict/ict-models": "workspace:*",
     "@ict/market-data": "workspace:*",
+    "@ict/risk": "workspace:*",
     "@node-rs/argon2": "^2.2.2",
     "fastify": "^5.12.8",
     "jose": "^6.2.18",

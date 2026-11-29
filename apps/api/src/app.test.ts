@@ -149,6 +149,43 @@ describe("API with a mock Deriv feed", () => {
     expect(r.statusCode).toBe(400);
   });
 
+  it("returns the conservative default risk profile and validates updates", async () => {
+    const r = await app.inject({ method: "GET", url: "/risk/profile", headers: { cookie } });
+    expect(r.json()).toMatchObject({ accountCurrency: "USD", riskPct: 0.5, minRR: 2 });
+    const bad = await app.inject({ method: "PUT", url: "/risk/profile", headers: { cookie }, payload: { riskPct: 50 } });
+    expect(bad.statusCode).toBe(400);
+    const ok = await app.inject({ method: "PUT", url: "/risk/profile", headers: { cookie }, payload: { balance: 20000, riskPct: 1 } });
+    expect(ok.json()).toMatchObject({ balance: 20000, riskPct: 1 });
+  });
+
+  it("sizes a Forex position from the profile and runs the protections", async () => {
+    const r = await app.inject({ method: "POST", url: "/risk/size", headers: { cookie }, payload: { symbol: "frxEURUSD", entry: 1.085, stop: 1.083, target: 1.089 } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.size).toMatchObject({ lots: 1, actualRisk: 200, rr: 2 }); // $20,000 × 1% over 20 pips
+    expect(body.evaluation.allowed).toBe(true);
+  });
+
+  it("refuses to size synthetic indices until contract specs are verified", async () => {
+    const r = await app.inject({ method: "POST", url: "/risk/size", headers: { cookie }, payload: { symbol: "R_75", entry: 100, stop: 99 } });
+    expect(r.statusCode).toBe(422);
+  });
+
+  it("logs and closes trades, and the cooldown blocks the next trade after a loss", async () => {
+    const t = await app.inject({ method: "POST", url: "/trades", headers: { cookie }, payload: { symbol: "frxEURUSD", direction: "long", lots: 0.5, entry: 1.085, stop: 1.083 } });
+    expect(t.statusCode).toBe(200);
+    expect(t.json().riskAmount).toBe(100);
+    const wrong = await app.inject({ method: "POST", url: "/trades", headers: { cookie }, payload: { symbol: "frxEURUSD", direction: "long", lots: 0.5, entry: 1.083, stop: 1.085 } });
+    expect(wrong.statusCode).toBe(400);
+    const c = await app.inject({ method: "POST", url: `/trades/${t.json().id}/close`, headers: { cookie }, payload: { exit: 1.084 } });
+    expect(c.json().pnl).toBe(-50);
+    const status = await app.inject({ method: "GET", url: "/risk/status", headers: { cookie } });
+    expect(status.json().summary).toMatchObject({ todayPnl: -50, tradesToday: 1 });
+    const next = await app.inject({ method: "POST", url: "/risk/size", headers: { cookie }, payload: { symbol: "frxEURUSD", entry: 1.085, stop: 1.083, target: 1.089 } });
+    expect(next.json().evaluation.allowed).toBe(false);
+    expect(next.json().evaluation.checks.find((x: { id: string }) => x.id === "cooldown").result).toBe("fail");
+  });
+
   it("serves stored bars labelled stale when the feed goes down, and 503 when nothing is stored", async () => {
     await server.close();
     // Wait for the client to give up.

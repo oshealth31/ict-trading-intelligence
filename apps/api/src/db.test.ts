@@ -54,6 +54,22 @@ describe.skipIf(!url)("Postgres store", () => {
     expect(await store.listInstruments()).toHaveLength(2);
   });
 
+  it("stores the risk profile and the trade log", async () => {
+    await store.saveRiskProfile("a@x", { balance: 5000, riskPct: 1 });
+    expect(await store.getRiskProfile("a@x")).toEqual({ balance: 5000, riskPct: 1 });
+    const t = await store.addTrade({ actor: "a@x", apiSymbol: "frxEURUSD", symbol: "EUR/USD", market: "forex", direction: "long", lots: 0.5, entry: 1.085, stop: 1.083, target: null, riskAmount: 100, modelId: "sweep-mss", notes: "", openedAt: 1_800_000_000 });
+    expect(t).toMatchObject({ lots: 0.5, entry: 1.085, closedAt: null });
+    const closed = await store.closeTrade("a@x", t.id, 1.089, 200, 1_800_003_600);
+    expect(closed).toMatchObject({ exit: 1.089, pnl: 200, closedAt: 1_800_003_600 });
+    expect(await store.closeTrade("a@x", t.id, 1.09, 1, 1)).toBeNull();
+    expect(await store.listTrades("a@x", 0)).toHaveLength(1);
+    expect(await store.listTrades("someone-else", 0)).toHaveLength(0);
+  });
+
+  it("stores AI exchanges", async () => {
+    await expect(store.saveAiMessage({ actor: "a@x", kind: "ask", symbol: "R_75", question: "q", answer: "a", source: "engine-summary", model: null, noTrade: true, warnings: [], citedFacts: [] })).resolves.toBeUndefined();
+  });
+
   it("writes audit entries", async () => {
     await expect(store.audit("admin", "login", { ok: true })).resolves.toBeUndefined();
   });

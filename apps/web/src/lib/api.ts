@@ -4,6 +4,23 @@ import type { Candle, DiscoveredInstrument, FeedStatus, Tick } from "@ict/market
 import type { Analysis, MultiTimeframe } from "@ict/ict-engine";
 import type { ModelResult } from "@ict/ict-models";
 import type { AnalystAnswer, ScreenshotReading } from "@ict/ai-analyst";
+import type { RiskEvaluation, RiskProfile, RiskSummary, SizeResult } from "@ict/risk";
+
+export interface TradeRow {
+  id: string;
+  apiSymbol: string;
+  symbol: string;
+  direction: "long" | "short";
+  lots: number;
+  entry: number;
+  stop: number;
+  target: number | null;
+  exit: number | null;
+  riskAmount: number;
+  pnl: number | null;
+  openedAt: number;
+  closedAt: number | null;
+}
 
 /** All calls go through the web origin (/api → API server). */
 async function get<T>(path: string): Promise<T> {
@@ -14,7 +31,11 @@ async function get<T>(path: string): Promise<T> {
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" });
+  return send<T>("POST", path, body);
+}
+
+async function send<T>(method: string, path: string, body: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" });
   const json = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new ApiError(json.error ?? `Request failed (${res.status})`, res.status);
   return json;
@@ -63,6 +84,12 @@ export const api = {
   aiStatus: () => get<{ configured: boolean; model: string | null }>("/ai/status"),
   aiAsk: (symbol: string, question: string, history: Array<{ role: "user" | "assistant"; text: string }>) => post<AnalystAnswer & { asOf: number | null; stale: boolean; provenance: string }>("/ai/ask", { symbol, question, history }),
   aiScreenshot: (imageBase64: string, mediaType: string, note: string) => post<ScreenshotReading>("/ai/screenshot", { imageBase64, mediaType, note }),
+  riskProfile: () => get<RiskProfile>("/risk/profile"),
+  saveRiskProfile: (p: Partial<RiskProfile>) => send<RiskProfile>("PUT", "/risk/profile", p),
+  riskStatus: () => get<{ profile: RiskProfile; summary: RiskSummary; open: TradeRow[]; recent: TradeRow[] }>("/risk/status"),
+  riskSize: (b: { symbol: string; entry: number; stop: number; target?: number | null; riskPct?: number }) => post<{ size: SizeResult; evaluation: RiskEvaluation; profile: RiskProfile; ratesUsed: Record<string, number> }>("/risk/size", b),
+  logTrade: (b: { symbol: string; direction: "long" | "short"; lots: number; entry: number; stop: number; target?: number | null }) => post<TradeRow>("/trades", b),
+  closeTrade: (id: string, exit: number) => post<TradeRow>(`/trades/${id}/close`, { exit }),
   async login(email: string, password: string) {
     const res = await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }), credentials: "same-origin" });
     const body = (await res.json().catch(() => ({}))) as { error?: string };

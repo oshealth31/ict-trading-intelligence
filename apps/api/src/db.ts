@@ -15,7 +15,56 @@ export interface Store {
   getCandles(symbol: string, timeframe: string, limit: number): Promise<{ candles: Candle[]; kind: SeriesKind | null; lastIngestedAt: Date | null }>;
   audit(actor: string, action: string, detail?: Record<string, unknown>): Promise<void>;
   saveAiMessage(m: AiMessage): Promise<void>;
+  getRiskProfile(actor: string): Promise<Record<string, unknown> | null>;
+  saveRiskProfile(actor: string, profile: Record<string, unknown>): Promise<void>;
+  listTrades(actor: string, sinceEpoch: number): Promise<StoredTrade[]>;
+  addTrade(t: Omit<StoredTrade, "id" | "exit" | "pnl" | "closedAt">): Promise<StoredTrade>;
+  closeTrade(actor: string, id: string, exit: number, pnl: number, closedAt: number): Promise<StoredTrade | null>;
   close(): Promise<void>;
+}
+
+export interface StoredTrade {
+  id: string;
+  actor: string;
+  apiSymbol: string;
+  symbol: string;
+  market: "forex" | "deriv";
+  direction: "long" | "short";
+  lots: number;
+  entry: number;
+  stop: number;
+  target: number | null;
+  exit: number | null;
+  riskAmount: number;
+  pnl: number | null;
+  modelId: string | null;
+  notes: string;
+  openedAt: number;
+  closedAt: number | null;
+}
+
+function rowToTrade(r: Record<string, unknown>): StoredTrade {
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const t = (v: unknown) => (v ? Math.floor(new Date(v as string).getTime() / 1000) : null);
+  return {
+    id: String(r.id),
+    actor: String(r.actor),
+    apiSymbol: String(r.api_symbol),
+    symbol: String(r.symbol),
+    market: r.market as "forex" | "deriv",
+    direction: r.direction as "long" | "short",
+    lots: Number(r.lots),
+    entry: Number(r.entry),
+    stop: Number(r.stop),
+    target: num(r.target),
+    exit: num(r.exit_price),
+    riskAmount: Number(r.risk_amount),
+    pnl: num(r.pnl),
+    modelId: (r.model_id as string | null) ?? null,
+    notes: String(r.notes ?? ""),
+    openedAt: t(r.opened_at)!,
+    closedAt: t(r.closed_at),
+  };
 }
 
 export interface AiMessage {
@@ -148,6 +197,37 @@ export function createPgStore(connectionString: string): Store {
         "INSERT INTO ai_messages (actor, kind, symbol, question, answer, source, model, no_trade, warnings, cited_facts) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         [m.actor, m.kind, m.symbol, m.question, m.answer, m.source, m.model, m.noTrade, JSON.stringify(m.warnings), JSON.stringify(m.citedFacts)],
       );
+    },
+
+    async getRiskProfile(actor) {
+      const r = await pool.query("SELECT profile FROM risk_profiles WHERE actor = $1", [actor]);
+      return (r.rows[0]?.profile as Record<string, unknown> | undefined) ?? null;
+    },
+
+    async saveRiskProfile(actor, profile) {
+      await pool.query(
+        "INSERT INTO risk_profiles (actor, profile, updated_at) VALUES ($1, $2, now()) ON CONFLICT (actor) DO UPDATE SET profile = EXCLUDED.profile, updated_at = now()",
+        [actor, JSON.stringify(profile)],
+      );
+    },
+
+    async listTrades(actor, since) {
+      const r = await pool.query("SELECT * FROM trades WHERE actor = $1 AND (opened_at >= $2 OR closed_at IS NULL) ORDER BY opened_at DESC", [actor, new Date(since * 1000)]);
+      return r.rows.map(rowToTrade);
+    },
+
+    async addTrade(t) {
+      const r = await pool.query(
+        `INSERT INTO trades (actor, api_symbol, symbol, market, direction, lots, entry, stop, target, risk_amount, model_id, notes, opened_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        [t.actor, t.apiSymbol, t.symbol, t.market, t.direction, t.lots, t.entry, t.stop, t.target, t.riskAmount, t.modelId, t.notes, new Date(t.openedAt * 1000)],
+      );
+      return rowToTrade(r.rows[0]);
+    },
+
+    async closeTrade(actor, id, exit, pnl, closedAt) {
+      const r = await pool.query("UPDATE trades SET exit_price = $3, pnl = $4, closed_at = $5 WHERE actor = $1 AND id = $2 AND closed_at IS NULL RETURNING *", [actor, id, exit, pnl, new Date(closedAt * 1000)]);
+      return r.rows[0] ? rowToTrade(r.rows[0]) : null;
     },
 
     close: () => pool.end(),

@@ -18,6 +18,7 @@
     "@ict/ict-engine": "workspace:*",
     "@ict/ict-models": "workspace:*",
     "@ict/market-data": "workspace:*",
+    "@ict/risk": "workspace:*",
     "clsx": "^2.1.1",
     "jose": "^6.2.18",
     "lightweight-charts": "^5.3.0",

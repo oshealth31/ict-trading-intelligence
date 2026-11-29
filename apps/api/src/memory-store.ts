@@ -1,5 +1,5 @@
 import type { Candle, DiscoveredInstrument, SeriesKind } from "@ict/market-data";
-import type { AiMessage, Store } from "./db";
+import type { AiMessage, Store, StoredTrade } from "./db";
 
 /**
  * In-memory Store with the same rules as the Postgres store (complete bars
@@ -11,6 +11,9 @@ export function createMemoryStore(): Store {
   const candles = new Map<string, { kind: SeriesKind; rows: Map<number, Candle>; ingestedAt: Date }>();
   const audit: Array<{ actor: string; action: string; detail: Record<string, unknown> }> = [];
   const aiMessages: AiMessage[] = [];
+  const profiles = new Map<string, Record<string, unknown>>();
+  const trades: StoredTrade[] = [];
+  let tradeId = 0;
 
   return {
     async migrate() {
@@ -48,6 +51,26 @@ export function createMemoryStore(): Store {
     },
     async saveAiMessage(m) {
       aiMessages.push(m);
+    },
+    async getRiskProfile(actor) {
+      return profiles.get(actor) ?? null;
+    },
+    async saveRiskProfile(actor, p) {
+      profiles.set(actor, p);
+    },
+    async listTrades(actor, since) {
+      return trades.filter((t) => t.actor === actor && (t.openedAt >= since || t.closedAt === null)).sort((a, b) => b.openedAt - a.openedAt);
+    },
+    async addTrade(t) {
+      const row: StoredTrade = { ...t, id: String(++tradeId), exit: null, pnl: null, closedAt: null };
+      trades.push(row);
+      return row;
+    },
+    async closeTrade(actor, id, exit, pnl, closedAt) {
+      const t = trades.find((x) => x.actor === actor && x.id === id && x.closedAt === null);
+      if (!t) return null;
+      Object.assign(t, { exit, pnl, closedAt });
+      return t;
     },
     async close() {},
   };

@@ -13,8 +13,9 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | 3 | Market data (Deriv), storage, sign-in | Done |
 | 4 | ICT analysis engine, overlays, multi-timeframe | Done |
 | 5 | Seven ICT trading models with status tracking | Done |
-| 6 | AI trading analyst with guardrails, screenshot reading | **Done (awaiting approval)** |
-| 7–10 | Risk, calendar/alerts, backtesting/journal, hardening | Planned |
+| 6 | AI trading analyst with guardrails, screenshot reading | Done |
+| 7 | Risk management: sizing, limits, protections, trade log | **Done (awaiting approval)** |
+| 8–10 | Calendar/alerts, backtesting/journal, hardening | Planned |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
 
 ## Demo data policy
@@ -35,6 +36,7 @@ packages/
   ict-engine/   ICT detection rules, dealing range, multi-timeframe bias (no UI)
   ict-models/   Seven ICT trading models as checklists with trade plans (no UI)
   ai-analyst/   Fact sheet, prompts, guardrails and Claude client for the AI analyst
+  risk/         Position sizing, pip values, loss limits and trading protections
   demo-data/    Seeded demo datasets for interface design only
 docs/           Data rules, assumptions and limitations
 ```
@@ -57,7 +59,7 @@ pnpm --filter @ict/api dev
 pnpm --filter @ict/web dev
 ```
 
-Screens that already use real data (Live Market, Chart Analysis, ICT Trading Signals) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md) [docs/ict-detection-rules.md](docs/ict-detection-rules.md) and [docs/ict-models.md](docs/ict-models.md) and [docs/ai-analyst.md](docs/ai-analyst.md).
+Screens that already use real data (Live Market, Chart Analysis, ICT Trading Signals, AI Analyst, Risk Management) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md) [docs/ict-detection-rules.md](docs/ict-detection-rules.md) and [docs/ict-models.md](docs/ict-models.md) and [docs/ai-analyst.md](docs/ai-analyst.md) and [docs/risk-management.md](docs/risk-management.md).
 
 Copy `.env.example` to `.env` for later stages. **Never commit `.env`** — this repository is public.
 

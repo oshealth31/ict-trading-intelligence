@@ -6,6 +6,8 @@ import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ic
 import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
 import { createSeriesLoader } from "./series";
+import { createRiskService, validateProfile } from "./risk-service";
+import { SizingError } from "@ict/risk";
 import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
 
@@ -46,6 +48,7 @@ export function buildApp(deps: AppDeps) {
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
   const loadSeries = createSeriesLoader(deps.provider, deps.store, { cacheMs: deps.seriesCacheMs ?? 20_000 });
+  const risk = createRiskService(deps.store, loadSeries, now);
 
   app.register(cookie);
   app.decorateRequest("user", null);
@@ -97,7 +100,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get("/health", async () => ({
     status: "ok",
-    stage: 6,
+    stage: 7,
     ai: deps.llm ? "configured" : "not_configured",
     mode: "analysis-only",
     feed: deps.provider.status(),
@@ -228,7 +231,7 @@ export function buildApp(deps: AppDeps) {
     MODELS.map(({ evaluate: _e, ...def }) => ({ ...def, defaults: DEFAULT_MODEL_CONFIG })),
   );
 
-  async function evaluateSetups(symbol: string, market: "forex" | "deriv") {
+  async function evaluateSetups(symbol: string, market: "forex" | "deriv", actor: string) {
     const r = await computeMtf(symbol, market);
     const byTf = (tf: string) => r.analyses.find((a) => a.timeframe === tf) ?? null;
     const m5 = byTf("5M");
@@ -239,16 +242,17 @@ export function buildApp(deps: AppDeps) {
       const entry = useM15 ? byTf("15M")! : m5;
       const entryBars = useM15 ? r.bars["15M"]! : r.bars["5M"]!;
       const res = m.evaluate({ market, entry, entryBars, context, mtf: r.mtf });
-      return market === "deriv" ? { ...res, derivStatus: toDerivStatus(res.status) } : res;
+      return res;
     });
-    return { ok: true as const, r, m5, results };
+    const gated = (await risk.gate(actor, results, market, symbol)).map((res) => (market === "deriv" ? { ...res, derivStatus: toDerivStatus(res.status) } : res));
+    return { ok: true as const, r, m5, results: gated };
   }
 
   app.get<{ Querystring: { symbol?: string; market?: string } }>("/setups", async (req, reply) => {
     const { symbol } = req.query;
     if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
     const market = marketOf(symbol, req.query.market);
-    const e = await evaluateSetups(symbol, market);
+    const e = await evaluateSetups(symbol, market, req.user!.email);
     if (!e.ok) return reply.code(503).send({ error: "5-minute data unavailable, so no model can be evaluated.", missing: e.r.missing });
     return { symbol, market, asOf: e.m5.asOf, stale: e.r.stale, missing: e.r.missing, results: e.results };
   });
@@ -268,7 +272,7 @@ export function buildApp(deps: AppDeps) {
       ? (req.body.history as Array<{ role?: unknown; text?: unknown }>).filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.text === "string").map((h) => ({ role: h.role as "user" | "assistant", text: String(h.text).slice(0, 2000) })).slice(-6)
       : [];
     const market = marketOf(symbol);
-    const e = await evaluateSetups(symbol, market);
+    const e = await evaluateSetups(symbol, market, req.user!.email);
     if (!e.ok) return reply.code(503).send({ error: "Market data unavailable, so the analyst has nothing verified to work from.", missing: e.r.missing });
     const inst = (await deps.store.listInstruments(market)).find((i) => i.apiSymbol === symbol);
     const sheet = buildFacts({
@@ -309,6 +313,73 @@ export function buildApp(deps: AppDeps) {
       return reading;
     } catch (err) {
       return reply.code(502).send({ error: `Screenshot analysis failed: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  });
+
+  // ---------- risk management ----------
+
+  const numOr = (v: unknown) => (v === undefined || v === null || v === "" ? undefined : Number(v));
+  const riskError = (reply: FastifyReply, e: unknown) => {
+    if (e instanceof SizingError) return reply.code(e.code === "missing_rate" ? 503 : 422).send({ error: e.message, code: e.code });
+    throw e;
+  };
+
+  app.get("/risk/profile", async (req) => risk.getProfile(req.user!.email));
+
+  app.put<{ Body: Record<string, unknown> }>("/risk/profile", async (req, reply) => {
+    const current = await risk.getProfile(req.user!.email);
+    const v = validateProfile(req.body ?? {}, current);
+    if (!v.ok) return reply.code(400).send({ error: v.error });
+    await deps.store.saveRiskProfile(req.user!.email, v.profile as unknown as Record<string, unknown>);
+    await deps.store.audit(req.user!.email, "risk_profile_updated", v.profile as unknown as Record<string, unknown>);
+    return v.profile;
+  });
+
+  app.get("/risk/status", async (req) => risk.status(req.user!.email));
+
+  app.post<{ Body: { symbol?: unknown; entry?: unknown; stop?: unknown; target?: unknown; riskPct?: unknown } }>("/risk/size", async (req, reply) => {
+    const b = req.body ?? {};
+    if (typeof b.symbol !== "string" || !SYMBOL_RE.test(b.symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const entry = Number(b.entry);
+    const stop = Number(b.stop);
+    if (!(entry > 0) || !(stop > 0) || entry === stop) return reply.code(400).send({ error: "entry and stop must be positive and different" });
+    try {
+      return await risk.sizeAndCheck(req.user!.email, { apiSymbol: b.symbol, entry, stop, target: numOr(b.target) ?? null, riskPct: numOr(b.riskPct) });
+    } catch (e) {
+      return riskError(reply, e);
+    }
+  });
+
+  app.get("/trades", async (req) => risk.status(req.user!.email).then((s) => ({ open: s.open, recent: s.recent })));
+
+  app.post<{ Body: Record<string, unknown> }>("/trades", async (req, reply) => {
+    const b = req.body ?? {};
+    const lots = Number(b.lots);
+    const entry = Number(b.entry);
+    const stop = Number(b.stop);
+    if (typeof b.symbol !== "string" || !SYMBOL_RE.test(b.symbol)) return reply.code(400).send({ error: "symbol is required" });
+    if (b.direction !== "long" && b.direction !== "short") return reply.code(400).send({ error: "direction must be long or short" });
+    if (!(lots > 0) || lots > 100 || !(entry > 0) || !(stop > 0) || entry === stop) return reply.code(400).send({ error: "lots, entry and stop are required" });
+    if ((b.direction === "long") !== entry > stop) return reply.code(400).send({ error: "The stop must be below the entry for a long and above it for a short." });
+    try {
+      const t = await risk.logTrade(req.user!.email, { apiSymbol: b.symbol, direction: b.direction, lots, entry, stop, target: numOr(b.target) ?? null, modelId: typeof b.modelId === "string" ? b.modelId : null, notes: typeof b.notes === "string" ? b.notes.slice(0, 2000) : "" });
+      await deps.store.audit(req.user!.email, "trade_logged", { id: t.id, symbol: t.symbol });
+      return t;
+    } catch (e) {
+      return riskError(reply, e);
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: { exit?: unknown } }>("/trades/:id/close", async (req, reply) => {
+    const exit = Number(req.body?.exit);
+    if (!(exit > 0)) return reply.code(400).send({ error: "exit price is required" });
+    try {
+      const t = await risk.closeTrade(req.user!.email, req.params.id, exit);
+      if (!t) return reply.code(404).send({ error: "Open trade not found" });
+      await deps.store.audit(req.user!.email, "trade_closed", { id: t.id, pnl: t.pnl });
+      return t;
+    } catch (e) {
+      return riskError(reply, e);
     }
   });
 

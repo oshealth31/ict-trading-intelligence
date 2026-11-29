@@ -35,6 +35,9 @@ importers:
       '@ict/market-data':
         specifier: workspace:*
         version: link:../../packages/market-data
+      '@ict/risk':
+        specifier: workspace:*
+        version: link:../../packages/risk
       '@node-rs/argon2':
         specifier: ^2.2.2
         version: 2.2.2
@@ -87,6 +90,9 @@ importers:
       '@ict/market-data':
         specifier: workspace:*
         version: link:../../packages/market-data
+      '@ict/risk':
+        specifier: workspace:*
+        version: link:../../packages/risk
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -231,6 +237,22 @@ importers:
       ws:
         specifier: ^8.18.3
         version: 8.23.1
+
+  packages/risk:
+    dependencies:
+      '@ict/core':
+        specifier: workspace:*
+        version: link:../core
+      decimal.js:
+        specifier: ^10.6.0
+        version: 10.6.0
+    devDependencies:
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
 packages:
 
@@ -1051,6 +1073,9 @@ packages:
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
+
+  decimal.js@10.6.0:
+    resolution: {integrity: sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==}
 
   dequal@2.0.3:
     resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
@@ -2195,6 +2220,8 @@ snapshots:
   cookie@2.0.2: {}
 
   csstype@3.2.4: {}
+
+  decimal.js@10.6.0: {}
 
   dequal@2.0.3: {}
 

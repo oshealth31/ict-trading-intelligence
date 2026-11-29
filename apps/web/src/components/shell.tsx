@@ -2,12 +2,14 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronsLeft, ChevronsRight, Menu, TriangleAlert, X } from "lucide-react";
+import { ChevronsLeft, ChevronsRight, LogOut, Menu, TriangleAlert, X } from "lucide-react";
 import { MARKET_LABEL, type MarketKind } from "@ict/core";
 import { BRAND_ICON, NAV } from "@/lib/nav";
 import { useMarket } from "@/lib/market-context";
+import { useDataMode, showsDemo } from "@/lib/data-mode";
+import { api } from "@/lib/api";
 
 function MarketSwitcher() {
   const { market, setMarket } = useMarket();
@@ -32,20 +34,68 @@ function MarketSwitcher() {
   );
 }
 
+const FEED_LABEL: Record<string, { text: string; dot: string }> = {
+  connected: { text: "Feed: live", dot: "bg-bull" },
+  connecting: { text: "Feed: connecting", dot: "bg-gold" },
+  reconnecting: { text: "Feed: reconnecting", dot: "bg-gold" },
+  unavailable: { text: "Feed: unavailable", dot: "bg-bear" },
+  idle: { text: "Feed: idle", dot: "bg-line-strong" },
+  closed: { text: "Feed: closed", dot: "bg-bear" },
+};
+
 function FeedStatus() {
+  const { health, feed, mode } = useDataMode();
+  const info = !health ? { text: "API offline", dot: "bg-bear" } : (FEED_LABEL[feed?.state ?? "idle"] ?? FEED_LABEL.idle!);
+  const title = !health
+    ? "The API server cannot be reached. Screens show demo data."
+    : `Deriv feed: ${feed?.state}${feed?.lastError ? ` (${feed.lastError})` : ""}. ${mode === "live" ? "Signed in." : "Not signed in: screens show demo data."}`;
   return (
-    <div className="hidden items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted md:flex" title="Market data is connected in Stage 3. No live prices are shown anywhere yet.">
-      <span className="h-2 w-2 rounded-full bg-bear" />
-      Feed: not connected
+    <div className="hidden items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted md:flex" title={title}>
+      <span className={clsx("h-2 w-2 rounded-full", info.dot)} />
+      {info.text}
     </div>
   );
 }
 
+function UserMenu() {
+  const { user, refresh } = useDataMode();
+  const router = useRouter();
+  if (!user) {
+    return (
+      <Link href="/login" className="hidden rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted hover:text-ink sm:block">
+        Sign in
+      </Link>
+    );
+  }
+  return (
+    <button
+      onClick={async () => {
+        await api.logout();
+        refresh();
+        router.push("/login");
+      }}
+      title={`${user.email} · sign out`}
+      className="hidden h-8 items-center gap-1.5 rounded-full bg-navy-700 pl-1 pr-2.5 text-xs sm:flex"
+    >
+      <span className="grid h-6 w-6 place-items-center rounded-full bg-accent-soft text-[10px] font-semibold text-accent">{user.email.slice(0, 2).toUpperCase()}</span>
+      <LogOut className="h-3.5 w-3.5 text-muted" />
+    </button>
+  );
+}
+
+const LIVE_HINT: Record<string, string> = {
+  "/live-market": "Sign in with the API running to see real Deriv prices.",
+  "/chart-analysis": "Sign in with the API running to see real Deriv candles.",
+};
+
 export function DemoBanner() {
+  const pathname = usePathname();
+  const { mode } = useDataMode();
+  if (!showsDemo(pathname, mode)) return null;
   return (
     <div className="flex items-center justify-center gap-2 border-b border-gold/30 bg-gold-soft px-4 py-1.5 text-center text-[12px] font-medium text-gold">
       <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
-      <span>DEMO DATA — not real prices.<span className="hidden sm:inline"> Every number on screen is generated for interface design. Live data arrives in Stage 3.</span></span>
+      <span>DEMO DATA — not real prices.<span className="hidden sm:inline"> {LIVE_HINT[pathname] ?? "This screen uses generated data until its build stage."}</span></span>
     </div>
   );
 }
@@ -152,7 +202,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <MarketSwitcher />
             </div>
             <FeedStatus />
-            <div className="hidden h-8 w-8 place-items-center rounded-full bg-navy-700 text-xs font-semibold sm:grid" title="Admin">KN</div>
+            <UserMenu />
           </header>
           <DemoBanner />
         </div>

@@ -1,6 +1,6 @@
 {
   "name": "@ict/api",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,16 +8,25 @@
     "start": "tsx src/server.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "hash-password": "tsx src/hash-password.ts"
   },
   "dependencies": {
+    "@fastify/cookie": "^11.1.5",
     "@ict/core": "workspace:*",
-    "fastify": "^5.12.8"
+    "@ict/market-data": "workspace:*",
+    "@node-rs/argon2": "^2.2.2",
+    "fastify": "^5.12.8",
+    "jose": "^6.2.18",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",
-    "vitest": "^4.1.12"
-  }
+    "vitest": "^4.1.12",
+    "ws": "^8.18.3"
+  },
+  "license": "MIT"
 }

@@ -1,5 +1,53 @@
+"use client";
+
 import Link from "next/link";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { BarChart3 } from "lucide-react";
+import { api } from "@/lib/api";
+
+function LoginForm() {
+  const params = useSearchParams();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const next = params.get("next");
+  const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.login(email, password);
+      // Full navigation: the client router may hold a cached pre-login redirect.
+      window.location.assign(target);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign-in failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <label className="block">
+        <span className="text-xs text-muted">Email</span>
+        <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-navy-950 px-3 py-2 text-sm outline-none focus:border-accent" />
+      </label>
+      <label className="block">
+        <span className="text-xs text-muted">Password</span>
+        <input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border border-line bg-navy-950 px-3 py-2 text-sm outline-none focus:border-accent" />
+      </label>
+      {error && <p className="rounded-lg border border-bear/30 bg-bear-soft px-3 py-2 text-xs text-bear">{error}</p>}
+      <button type="submit" disabled={busy} className="w-full rounded-lg bg-accent py-2 text-sm font-medium text-white disabled:opacity-60">
+        {busy ? "Signing in…" : "Sign in"}
+      </button>
+    </form>
+  );
+}
 
 export default function LoginPage() {
   return (
@@ -12,20 +60,12 @@ export default function LoginPage() {
             <div className="text-[11px] uppercase tracking-widest text-faint">Forex · Deriv synthetic</div>
           </div>
         </div>
-        <form className="space-y-3">
-          <label className="block">
-            <span className="text-xs text-muted">Email</span>
-            <input type="email" disabled className="mt-1 w-full rounded-lg border border-line bg-navy-950 px-3 py-2 text-sm" />
-          </label>
-          <label className="block">
-            <span className="text-xs text-muted">Password</span>
-            <input type="password" disabled className="mt-1 w-full rounded-lg border border-line bg-navy-950 px-3 py-2 text-sm" />
-          </label>
-          <button type="button" disabled className="w-full rounded-lg bg-navy-700 py-2 text-sm font-medium text-faint">Sign in</button>
-        </form>
-        <p className="mt-4 rounded-lg border border-dashed border-line-strong p-3 text-xs text-muted">
-          Preview only. Sign-in is not active yet; secure accounts are added with the backend in Stage 3.{" "}
-          <Link href="/dashboard" className="text-accent">Continue to the demo interface →</Link>
+        <Suspense>
+          <LoginForm />
+        </Suspense>
+        <p className="mt-4 text-xs text-faint">
+          Analysis only — this system never places trades.{" "}
+          <Link href="/dashboard" prefetch={false} className="text-accent">Browse the demo interface</Link>
         </p>
       </div>
     </main>

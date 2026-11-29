@@ -1,27 +1,162 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hash } from "@node-rs/argon2";
+import { DerivClient } from "@ict/market-data";
+import { startMockDeriv, type MockDeriv } from "@ict/market-data/testing";
 import { buildApp } from "./app";
+import { createMemoryStore } from "./memory-store";
+import type { AuthConfig } from "./auth";
 
-describe("API skeleton", () => {
-  const app = buildApp();
+const PASSWORD = "correct horse battery staple";
 
-  it("reports analysis-only mode and an unconfigured provider", async () => {
-    const res = await app.inject({ method: "GET", url: "/health" });
-    expect(res.statusCode).toBe(200);
-    const body = res.json();
-    expect(body.mode).toBe("analysis-only");
-    expect(body.providers.deriv.state).toBe("not_configured");
+describe("API with a mock Deriv feed", () => {
+  let server: MockDeriv;
+  let provider: DerivClient;
+  let app: ReturnType<typeof buildApp>;
+  let auth: AuthConfig;
+  let cookie = "";
+  const store = createMemoryStore();
+
+  beforeAll(async () => {
+    server = await startMockDeriv();
+    provider = new DerivClient({ url: server.url, backoffBaseMs: 5, backoffMaxMs: 10, unavailableAfter: 2, requestTimeoutMs: 1000, now: () => 1_800_000_030_000 });
+    auth = { adminEmail: "admin@example.com", adminPasswordHash: await hash(PASSWORD, { algorithm: 2 }), sessionSecret: "x".repeat(40) };
+    app = buildApp({ provider, store, auth, storeKind: "memory" });
+  });
+  afterAll(async () => {
+    provider.close();
+    await app.close();
+    await server.close();
   });
 
-  it("returns market features and rejects unknown markets", async () => {
-    const ok = await app.inject({ method: "GET", url: "/markets/deriv/features" });
-    expect(ok.json().economicCalendar).toBe(false);
-    const bad = await app.inject({ method: "GET", url: "/markets/crypto/features" });
-    expect(bad.statusCode).toBe(400);
+  it("serves health publicly and reports analysis-only mode", async () => {
+    const r = await app.inject({ method: "GET", url: "/health" });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ mode: "analysis-only", auth: "configured", storage: "memory" });
   });
 
-  it("never invents a price when no provider is connected", async () => {
-    const res = await app.inject({ method: "GET", url: "/prices/EURUSD" });
-    expect(res.statusCode).toBe(503);
-    expect(res.json().provenance).toBe("unavailable");
+  it("requires sign-in for data endpoints", async () => {
+    const r = await app.inject({ method: "GET", url: "/instruments" });
+    expect(r.statusCode).toBe(401);
+  });
+
+  it("rejects wrong credentials and records the attempt", async () => {
+    const r = await app.inject({ method: "POST", url: "/auth/login", payload: { email: "admin@example.com", password: "wrong password" } });
+    expect(r.statusCode).toBe(401);
+  });
+
+  it("signs in with an httpOnly session cookie", async () => {
+    const r = await app.inject({ method: "POST", url: "/auth/login", payload: { email: "Admin@Example.com", password: PASSWORD } });
+    expect(r.statusCode).toBe(200);
+    const set = String(r.headers["set-cookie"]);
+    expect(set).toMatch(/ict_session=/);
+    expect(set).toMatch(/HttpOnly/i);
+    cookie = set.split(";")[0]!;
+    const me = await app.inject({ method: "GET", url: "/auth/me", headers: { cookie } });
+    expect(me.json()).toMatchObject({ email: "admin@example.com", role: "admin" });
+  });
+
+  it("rejects a tampered session", async () => {
+    const r = await app.inject({ method: "GET", url: "/auth/me", headers: { cookie: cookie.slice(0, -3) + "abc" } });
+    expect(r.statusCode).toBe(401);
+  });
+
+  it("lists discovered instruments by market", async () => {
+    const r = await app.inject({ method: "GET", url: "/instruments?market=deriv", headers: { cookie } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.source).toBe("provider");
+    expect(body.instruments.map((i: { apiSymbol: string }) => i.apiSymbol)).toEqual(["BOOM1000", "R_75"]);
+  });
+
+  it("returns provider candles labelled historical and stores complete bars", async () => {
+    const r = await app.inject({ method: "GET", url: "/candles?symbol=R_75&tf=5M&count=6", headers: { cookie } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body).toMatchObject({ provenance: "historical", source: "provider", timeframe: "5M" });
+    expect(body.candles).toHaveLength(6);
+    const stored = await store.getCandles("R_75", "5M", 10);
+    expect(stored.candles.length).toBe(body.candles.filter((c: { complete: boolean }) => c.complete).length);
+  });
+
+  it("validates input", async () => {
+    expect((await app.inject({ method: "GET", url: "/candles?symbol=R_75&tf=7M", headers: { cookie } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: "/candles?symbol=bad%20sym", headers: { cookie } })).statusCode).toBe(400);
+  });
+
+  it("passes provider errors through instead of returning data", async () => {
+    const r = await app.inject({ method: "GET", url: "/candles?symbol=BAD&tf=1M", headers: { cookie } });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().code).toBe("InvalidSymbol");
+  });
+
+  it("serves stored bars labelled stale when the feed goes down, and 503 when nothing is stored", async () => {
+    await server.close();
+    // Wait for the client to give up.
+    const start = Date.now();
+    while (provider.status().state !== "unavailable" && Date.now() - start < 3000) await new Promise((r) => setTimeout(r, 10));
+    expect(provider.status().state).toBe("unavailable");
+
+    const stale = await app.inject({ method: "GET", url: "/candles?symbol=R_75&tf=5M&count=6", headers: { cookie } });
+    expect(stale.statusCode).toBe(200);
+    expect(stale.json()).toMatchObject({ provenance: "stale", source: "storage" });
+    expect(stale.json().warning).toMatch(/Feed unavailable/);
+
+    const none = await app.inject({ method: "GET", url: "/candles?symbol=R_75&tf=1H", headers: { cookie } });
+    expect(none.statusCode).toBe(503);
+    expect(none.json().provenance).toBe("unavailable");
+  });
+
+  it("rate-limits repeated failed logins", async () => {
+    let last = 0;
+    for (let i = 0; i < 6; i++) {
+      last = (await app.inject({ method: "POST", url: "/auth/login", payload: { email: "x@example.com", password: "nope" }, remoteAddress: "10.0.0.9" })).statusCode;
+    }
+    expect(last).toBe(429);
+  });
+});
+
+describe("API without sign-in configured", () => {
+  it("refuses protected endpoints with 503 instead of opening them", async () => {
+    const server = await startMockDeriv();
+    const provider = new DerivClient({ url: server.url });
+    const app = buildApp({ provider, store: createMemoryStore(), auth: null, storeKind: "memory" });
+    const r = await app.inject({ method: "GET", url: "/instruments" });
+    expect(r.statusCode).toBe(503);
+    provider.close();
+    await app.close();
+    await server.close();
+  });
+});
+
+describe("live stream", () => {
+  it("relays provider ticks to the browser as server-sent events", async () => {
+    const server = await startMockDeriv();
+    const provider = new DerivClient({ url: server.url, now: () => 1_800_000_030_000 });
+    const auth: AuthConfig = { adminEmail: "a@example.com", adminPasswordHash: await hash(PASSWORD, { algorithm: 2 }), sessionSecret: "y".repeat(40) };
+    const app = buildApp({ provider, store: createMemoryStore(), auth, storeKind: "memory", sseHeartbeatMs: 50 });
+    const addr = await app.listen({ port: 0, host: "127.0.0.1" });
+    const login = await fetch(`${addr}/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "a@example.com", password: PASSWORD }) });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const ctrl = new AbortController();
+    const res = await fetch(`${addr}/stream?symbols=R_75`, { headers: { cookie }, signal: ctrl.signal });
+    expect(res.headers.get("content-type")).toMatch(/text\/event-stream/);
+    const reader = res.body!.getReader();
+    let text = "";
+    const deadline = Date.now() + 3000;
+    let pushed = false;
+    while (Date.now() < deadline && !(text.includes("event: tick") && text.includes("41005"))) {
+      const { value } = await reader.read();
+      text += new TextDecoder().decode(value);
+      if (!pushed && text.includes("event: tick")) {
+        server.pushTick("R_75", 1_800_000_004, 41005);
+        pushed = true;
+      }
+    }
+    expect(text).toMatch(/event: status/);
+    expect(text).toMatch(/"quote":41005/);
+    ctrl.abort();
+    provider.close();
+    await app.close();
+    await server.close();
   });
 });

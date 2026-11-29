@@ -1,0 +1,96 @@
+/**
+ * TEST-ONLY mock of the documented Deriv message formats. Used by unit
+ * tests to exercise the client (requests, subscriptions, reconnection).
+ * It is never wired into the API or the web app.
+ */
+import { WebSocketServer, type WebSocket } from "ws";
+
+export interface MockDeriv {
+  url: string;
+  port: number;
+  sockets: Set<WebSocket>;
+  received: Array<Record<string, unknown>>;
+  pushTick(symbol: string, epoch: number, quote: number): void;
+  dropAll(): void;
+  close(): Promise<void>;
+}
+
+export async function startMockDeriv(port = 0): Promise<MockDeriv> {
+  const wss = new WebSocketServer({ port });
+  await new Promise<void>((r) => wss.once("listening", () => r()));
+  const actualPort = (wss.address() as { port: number }).port;
+  const sockets = new Set<WebSocket>();
+  const received: Array<Record<string, unknown>> = [];
+  const subs = new Map<WebSocket, Map<string, string>>();
+  let subCounter = 0;
+
+  wss.on("connection", (ws) => {
+    sockets.add(ws);
+    subs.set(ws, new Map());
+    ws.on("close", () => {
+      sockets.delete(ws);
+      subs.delete(ws);
+    });
+    ws.on("message", (raw) => {
+      const req = JSON.parse(String(raw)) as Record<string, unknown>;
+      received.push(req);
+      const req_id = req.req_id;
+      const send = (m: Record<string, unknown>) => ws.send(JSON.stringify({ echo_req: req, req_id, ...m }));
+      if (req.ping) return send({ msg_type: "ping", ping: "pong" });
+      if (req.active_symbols) {
+        return send({
+          msg_type: "active_symbols",
+          active_symbols: [
+            { underlying_symbol: "frxEURUSD", underlying_symbol_name: "EUR/USD", market: "forex", submarket: "major_pairs", pip_size: 0.00001, exchange_is_open: 1, is_trading_suspended: 0 },
+            { underlying_symbol: "R_75", underlying_symbol_name: "Volatility 75 Index", market: "synthetic_index", submarket: "random_index", pip_size: 0.0001, exchange_is_open: 1, is_trading_suspended: 0 },
+            { underlying_symbol: "BOOM1000", underlying_symbol_name: "Boom 1000 Index", market: "synthetic_index", submarket: "crash_index", pip_size: 0.001, exchange_is_open: 1, is_trading_suspended: 0 },
+          ],
+        });
+      }
+      if (req.ticks_history === "BAD") return send({ msg_type: "history", error: { code: "InvalidSymbol", message: "Symbol BAD invalid." } });
+      if (req.ticks_history && req.style === "candles") {
+        const g = Number(req.granularity ?? 60);
+        const count = Number(req.count ?? 10);
+        const end = 1_800_000_000 - (1_800_000_000 % g);
+        const candles = Array.from({ length: count }, (_, i) => {
+          const epoch = end - (count - 1 - i) * g;
+          const o = 100 + i;
+          return { epoch, open: o, high: o + 2, low: o - 1, close: o + 1 };
+        });
+        return send({ msg_type: "candles", candles, pip_size: 2 });
+      }
+      if (req.ticks_history && req.style === "ticks") {
+        const count = Number(req.count ?? 5);
+        return send({ msg_type: "history", history: { prices: Array.from({ length: count }, (_, i) => 50 + i), times: Array.from({ length: count }, (_, i) => 1_800_000_000 + i * 2) }, pip_size: 2 });
+      }
+      if (req.ticks) {
+        const id = `sub-${++subCounter}`;
+        subs.get(ws)!.set(String(req.ticks), id);
+        return send({ msg_type: "tick", tick: { symbol: req.ticks, epoch: 1_800_000_000, quote: 41000.5, pip_size: 2, id }, subscription: { id } });
+      }
+      if (req.forget) return send({ msg_type: "forget", forget: 1 });
+      return send({ msg_type: "error", error: { code: "UnrecognisedRequest", message: "Unrecognised request" } });
+    });
+  });
+
+  return {
+    url: `ws://127.0.0.1:${actualPort}`,
+    port: actualPort,
+    sockets,
+    received,
+    pushTick(symbol, epoch, quote) {
+      for (const [ws, m] of subs) {
+        const id = m.get(symbol);
+        if (id) ws.send(JSON.stringify({ msg_type: "tick", tick: { symbol, epoch, quote, pip_size: 2, id }, subscription: { id }, echo_req: { ticks: symbol, subscribe: 1 } }));
+      }
+    },
+    dropAll() {
+      for (const s of sockets) s.terminate();
+    },
+    close: () =>
+      new Promise<void>((r) => {
+        for (const s of sockets) s.terminate();
+        wss.close(() => r());
+      }),
+  };
+}

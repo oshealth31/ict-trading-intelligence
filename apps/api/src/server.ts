@@ -1,10 +1,55 @@
+import { DerivClient } from "@ict/market-data";
 import { buildApp } from "./app";
+import { authConfigFromEnv } from "./auth";
+import { createPgStore } from "./db";
+import { createMemoryStore } from "./memory-store";
 
-const port = Number(process.env.API_PORT ?? 4000);
-buildApp()
+const env = process.env;
+const port = Number(env.PORT ?? env.API_PORT ?? 4000);
+const url = env.DERIV_PUBLIC_WS_URL ?? "wss://api.derivws.com/trading/v1/options/ws/public";
+
+const provider = new DerivClient({ url });
+const store = env.DATABASE_URL ? createPgStore(env.DATABASE_URL) : createMemoryStore();
+const auth = authConfigFromEnv(env);
+
+if (env.DATABASE_URL) {
+  const applied = await store.migrate();
+  if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
+} else {
+  console.warn("DATABASE_URL not set: using in-memory storage (nothing survives a restart).");
+}
+if (!auth) console.warn("Sign-in not configured: protected endpoints will return 503.");
+
+// Connect in the background; status is reported honestly while it retries.
+provider.connect().catch((e: Error) => console.warn(`Deriv feed not connected yet: ${e.message}`));
+let lastState = "";
+provider.onStatus((s) => {
+  if (s.state === lastState) return;
+  lastState = s.state;
+  console.log(`[feed] ${s.state}${s.lastError ? ` (${s.lastError})` : ""}`);
+});
+
+const app = buildApp({
+  provider,
+  store,
+  auth,
+  storeKind: env.DATABASE_URL ? "postgres" : "memory",
+  secureCookies: env.NODE_ENV === "production",
+});
+
+app
   .listen({ port, host: "0.0.0.0" })
   .then((addr) => console.log(`API listening on ${addr}`))
   .catch((err) => {
     console.error(err);
     process.exit(1);
   });
+
+const shutdown = async () => {
+  provider.close();
+  await app.close();
+  await store.close();
+  process.exit(0);
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

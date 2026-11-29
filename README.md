@@ -10,13 +10,13 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | --- | --- | --- |
 | 1 | Audit and architecture | Done |
 | 2 | UI/UX foundation with labelled demo data | Done |
-| 3 | Market data (Deriv) | Next |
+| 3 | Market data (Deriv), storage, sign-in | **Done (awaiting approval)** |
 | 4–10 | ICT engine, models, AI analyst, risk, calendar/alerts, backtesting/journal, hardening | Planned |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
 
 ## Demo data policy
 
-Stage 2 screens use generated demo data from `packages/demo-data`. Every record is tagged `provenance: "demo"` (enforced by tests), every page shows a **DEMO DATA — not real prices** banner, and charts carry a watermark. Features that would need real data or verified instrument specs (position sizing, AI answers, backtests) are visibly switched off until their stage.
+Screens not yet built for real data use generated demo data from `packages/demo-data`. Every record is tagged `provenance: "demo"` (enforced by tests), every page shows a **DEMO DATA — not real prices** banner, and charts carry a watermark. Features that would need real data or verified instrument specs (position sizing, AI answers, backtests) are visibly switched off until their stage.
 
 Session and kill-zone times are **not** demo: they are computed from configured windows in their home time zones, with daylight saving handled per date.
 
@@ -24,11 +24,13 @@ Session and kill-zone times are **not** demo: they are computed from configured 
 
 ```
 apps/
-  web/        Next.js interface (FOREX | DERIV SYNTHETIC switcher, 11 sections)
-  api/        Fastify API skeleton (health, market features; no prices until Stage 3)
+  web/          Next.js interface (FOREX | DERIV SYNTHETIC switcher, 11 sections)
+  api/          Fastify API: sign-in, instruments, candles, ticks, live stream (SSE)
 packages/
-  core/       Shared types: markets, instruments, pip maths, provenance, sessions
-  demo-data/  Seeded demo datasets for interface design only
+  core/         Shared types: markets, instruments, pip maths, provenance, sessions
+  market-data/  Deriv client, validation, aggregation, instrument discovery
+  demo-data/    Seeded demo datasets for interface design only
+docs/           Data rules, assumptions and limitations
 ```
 
 Trading logic lives in packages and never depends on the UI.
@@ -39,16 +41,23 @@ Requires Node 22+ and pnpm 10.
 
 ```bash
 pnpm install
-pnpm test        # all unit tests
+pnpm test        # unit tests (set TEST_DATABASE_URL to include Postgres tests)
 pnpm typecheck
-pnpm dev         # web on http://localhost:3000, API via apps/api
+
+# API (port 4000): set ADMIN_EMAIL, ADMIN_PASSWORD_HASH, SESSION_SECRET, optionally DATABASE_URL
+pnpm --filter @ict/api hash-password -- "a long password"
+pnpm --filter @ict/api dev
+# Web (port 3000): set SESSION_SECRET (same value) and API_URL
+pnpm --filter @ict/web dev
 ```
+
+Screens that already use real data (Live Market, Chart Analysis) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md).
 
 Copy `.env.example` to `.env` for later stages. **Never commit `.env`** — this repository is public.
 
 ## Data sources
 
-- **Deriv API** (Stage 3): public market-data WebSocket for ticks, tick/candle history and the instrument list. No key is needed for public market data, and no trading scopes are ever requested.
+- **Deriv API**: public market-data WebSocket for ticks, tick/candle history and the instrument list. No key is needed, and no trading calls exist in the code.
 - **Claude API** (Stage 6): AI analyst explanations over engine-computed facts.
 
 ## Licence

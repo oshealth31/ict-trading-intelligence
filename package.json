@@ -1,0 +1,19 @@
+{
+  "name": "ict-trading-intelligence",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Analysis-only ICT trading intelligence for Forex and Deriv synthetic indices.",
+  "packageManager": "pnpm@10.28.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.13",
+    "typescript": "~5.9.3"
+  }
+}

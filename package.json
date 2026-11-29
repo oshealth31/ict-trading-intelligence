@@ -4,7 +4,9 @@
   "version": "0.2.0",
   "description": "Analysis-only ICT trading intelligence for Forex and Deriv synthetic indices.",
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
@@ -15,5 +17,6 @@
   "devDependencies": {
     "turbo": "^2.11.13",
     "typescript": "~5.9.3"
-  }
+  },
+  "license": "MIT"
 }

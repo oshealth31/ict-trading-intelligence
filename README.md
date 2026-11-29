@@ -9,7 +9,7 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | Stage | Scope | Status |
 | --- | --- | --- |
 | 1 | Audit and architecture | Done |
-| 2 | UI/UX foundation with labelled demo data | **Done (awaiting approval)** |
+| 2 | UI/UX foundation with labelled demo data | Done |
 | 3 | Market data (Deriv) | Next |
 | 4–10 | ICT engine, models, AI analyst, risk, calendar/alerts, backtesting/journal, hardening | Planned |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
@@ -50,3 +50,7 @@ Copy `.env.example` to `.env` for later stages. **Never commit `.env`** — this
 
 - **Deriv API** (Stage 3): public market-data WebSocket for ticks, tick/candle history and the instrument list. No key is needed for public market data, and no trading scopes are ever requested.
 - **Claude API** (Stage 6): AI analyst explanations over engine-computed facts.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). The licence covers this code only; it is not trading advice.

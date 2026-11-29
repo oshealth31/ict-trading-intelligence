@@ -101,7 +101,9 @@ function DemoSignals() {
   const { market } = useMarket();
   const instruments = instrumentsFor(market);
   const [name, setName] = useState(instruments[0]!.name);
-  useEffect(() => setName(instrumentsFor(market)[0]!.name), [market]);
+  useEffect(() => {
+    setName(instrumentsFor(market)[0]!.name);
+  }, [market]);
   const inst = instruments.find((i) => i.name === name) ?? instruments[0]!;
   const results = useMemo(() => {
     const series = (tf: string) => demoChart(inst.name, inst.price, inst.decimals, tf).series.candles;

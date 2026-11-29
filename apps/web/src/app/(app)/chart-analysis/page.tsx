@@ -13,7 +13,8 @@ import { demoChart, instrumentsFor } from "@/lib/demo-view";
 import { buildOverlays, type Layer } from "@/lib/overlays";
 import { CandleChart, type LiveFeed } from "@/components/candle-chart";
 import { EvidencePanel, LayerToggles, MtfPanel, StructureSummary } from "@/components/analysis-panels";
-import { Badge, Card, PageHeader, ProvenanceTag, StageNotice } from "@/components/ui";
+import Link from "next/link";
+import { Badge, Card, PageHeader, ProvenanceTag } from "@/components/ui";
 
 const MTF_TFS = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
 
@@ -92,8 +93,8 @@ function AnalysisView(p: ViewProps) {
           <Card title="Screenshot analysis">
             <div className="flex flex-wrap items-center gap-3">
               <div className="grid h-12 w-12 place-items-center rounded-lg border border-dashed border-line-strong"><ImageUp className="h-5 w-5 text-faint" /></div>
-              <p className="flex-1 text-xs text-muted">Upload a chart screenshot. Results will be labelled <span className="text-gold">AI VISUAL ESTIMATE</span> and never treated as exact prices or confirmed signals.</p>
-              <StageNotice stage="Stage 6">Connects with the AI analyst.</StageNotice>
+              <p className="flex-1 text-xs text-muted">Upload a chart screenshot on the AI Analyst page. Results are labelled <span className="text-gold">AI VISUAL ESTIMATE</span> and never treated as exact prices or confirmed signals.</p>
+              <Link href="/ai-analyst" className="rounded-md border border-line px-3 py-1.5 text-xs text-accent">Open AI Analyst</Link>
             </div>
           </Card>
         </div>

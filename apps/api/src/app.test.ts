@@ -4,6 +4,7 @@ import { DerivClient } from "@ict/market-data";
 import { startMockDeriv, type MockDeriv } from "@ict/market-data/testing";
 import { buildApp } from "./app";
 import { createMemoryStore } from "./memory-store";
+import { FakeLlm } from "@ict/ai-analyst";
 import type { AuthConfig } from "./auth";
 
 const PASSWORD = "correct horse battery staple";
@@ -129,6 +130,25 @@ describe("API with a mock Deriv feed", () => {
     expect(body.results.find((x: { modelId: string }) => x.modelId === "silver-bullet").status).toBe("No trade");
   });
 
+  it("answers with the engine summary when no AI key is configured", async () => {
+    const r = await app.inject({ method: "POST", url: "/ai/ask", headers: { cookie }, payload: { symbol: "R_75", question: "What is the bias?" } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.source).toBe("engine-summary");
+    expect(body.provenance).toBe("engine-facts");
+    expect(body.warnings[0]).toMatch(/not configured/);
+  });
+
+  it("refuses screenshot analysis without an AI key", async () => {
+    const r = await app.inject({ method: "POST", url: "/ai/screenshot", headers: { cookie }, payload: { imageBase64: "AAAA", mediaType: "image/png" } });
+    expect(r.statusCode).toBe(503);
+  });
+
+  it("validates AI questions", async () => {
+    const r = await app.inject({ method: "POST", url: "/ai/ask", headers: { cookie }, payload: { symbol: "R_75", question: "" } });
+    expect(r.statusCode).toBe(400);
+  });
+
   it("serves stored bars labelled stale when the feed goes down, and 503 when nothing is stored", async () => {
     await server.close();
     // Wait for the client to give up.
@@ -195,6 +215,34 @@ describe("live stream", () => {
     expect(text).toMatch(/event: status/);
     expect(text).toMatch(/"quote":41005/);
     ctrl.abort();
+    provider.close();
+    await app.close();
+    await server.close();
+  });
+});
+
+describe("AI analyst endpoint with a model", () => {
+  it("guards the AI's answer: invented prices removed, NO TRADE enforced, exchange stored", async () => {
+    const server = await startMockDeriv(0, { endEpoch: () => Math.floor(Date.now() / 1000) });
+    const provider = new DerivClient({ url: server.url });
+    const auth: AuthConfig = { adminEmail: "a@example.com", adminPasswordHash: await hash(PASSWORD, { algorithm: 2 }), sessionSecret: "z".repeat(40) };
+    const store = createMemoryStore();
+    const saved: unknown[] = [];
+    store.saveAiMessage = async (m) => void saved.push(m);
+    const llm = new FakeLlm(() => ({ answer: "Buy now at 123.45678, it is guaranteed.", citedFacts: ["instrument"], recommendModelId: "sweep-mss" }));
+    const app = buildApp({ provider, store, auth, storeKind: "memory", llm, seriesCacheMs: 0 });
+    const login = await app.inject({ method: "POST", url: "/auth/login", payload: { email: "a@example.com", password: PASSWORD } });
+    const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
+    const r = await app.inject({ method: "POST", url: "/ai/ask", headers: { cookie }, payload: { symbol: "R_75", question: "Should I buy?" } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.source).toBe("ai");
+    expect(body.answer).not.toContain("123.45678");
+    expect(body.answer).not.toMatch(/guaranteed/i);
+    expect(body.answer).toContain("NO TRADE — The required ICT conditions have not been confirmed.");
+    expect(body.recommendation).toBeNull();
+    expect(llm.requests[0]!.messages.at(-1)!.text).toContain("<facts>");
+    expect(saved).toHaveLength(1);
     provider.close();
     await app.close();
     await server.close();

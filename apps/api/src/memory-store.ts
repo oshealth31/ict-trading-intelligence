@@ -1,5 +1,5 @@
 import type { Candle, DiscoveredInstrument, SeriesKind } from "@ict/market-data";
-import type { Store } from "./db";
+import type { AiMessage, Store } from "./db";
 
 /**
  * In-memory Store with the same rules as the Postgres store (complete bars
@@ -10,6 +10,7 @@ export function createMemoryStore(): Store {
   const instruments = new Map<string, DiscoveredInstrument>();
   const candles = new Map<string, { kind: SeriesKind; rows: Map<number, Candle>; ingestedAt: Date }>();
   const audit: Array<{ actor: string; action: string; detail: Record<string, unknown> }> = [];
+  const aiMessages: AiMessage[] = [];
 
   return {
     async migrate() {
@@ -44,6 +45,9 @@ export function createMemoryStore(): Store {
     },
     async audit(actor, action, detail = {}) {
       audit.push({ actor, action, detail });
+    },
+    async saveAiMessage(m) {
+      aiMessages.push(m);
     },
     async close() {},
   };

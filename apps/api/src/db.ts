@@ -14,7 +14,21 @@ export interface Store {
   upsertCandles(symbol: string, timeframe: string, kind: Exclude<SeriesKind, "ticks">, provider: string, candles: Candle[]): Promise<number>;
   getCandles(symbol: string, timeframe: string, limit: number): Promise<{ candles: Candle[]; kind: SeriesKind | null; lastIngestedAt: Date | null }>;
   audit(actor: string, action: string, detail?: Record<string, unknown>): Promise<void>;
+  saveAiMessage(m: AiMessage): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface AiMessage {
+  actor: string;
+  kind: "ask" | "screenshot";
+  symbol: string | null;
+  question: string;
+  answer: string;
+  source: string;
+  model: string | null;
+  noTrade: boolean | null;
+  warnings: string[];
+  citedFacts: string[];
 }
 
 export function createPgStore(connectionString: string): Store {
@@ -127,6 +141,13 @@ export function createPgStore(connectionString: string): Store {
 
     async audit(actor, action, detail = {}) {
       await pool.query("INSERT INTO audit_log (actor, action, detail) VALUES ($1, $2, $3)", [actor, action, JSON.stringify(detail)]);
+    },
+
+    async saveAiMessage(m) {
+      await pool.query(
+        "INSERT INTO ai_messages (actor, kind, symbol, question, answer, source, model, no_trade, warnings, cited_facts) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        [m.actor, m.kind, m.symbol, m.question, m.answer, m.source, m.model, m.noTrade, JSON.stringify(m.warnings), JSON.stringify(m.citedFacts)],
+      );
     },
 
     close: () => pool.end(),

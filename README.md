@@ -12,8 +12,9 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | 2 | UI/UX foundation with labelled demo data | Done |
 | 3 | Market data (Deriv), storage, sign-in | Done |
 | 4 | ICT analysis engine, overlays, multi-timeframe | Done |
-| 5 | Seven ICT trading models with status tracking | **Done (awaiting approval)** |
-| 6–10 | AI analyst, risk, calendar/alerts, backtesting/journal, hardening | Planned |
+| 5 | Seven ICT trading models with status tracking | Done |
+| 6 | AI trading analyst with guardrails, screenshot reading | **Done (awaiting approval)** |
+| 7–10 | Risk, calendar/alerts, backtesting/journal, hardening | Planned |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
 
 ## Demo data policy
@@ -33,6 +34,7 @@ packages/
   market-data/  Deriv client, validation, aggregation, instrument discovery
   ict-engine/   ICT detection rules, dealing range, multi-timeframe bias (no UI)
   ict-models/   Seven ICT trading models as checklists with trade plans (no UI)
+  ai-analyst/   Fact sheet, prompts, guardrails and Claude client for the AI analyst
   demo-data/    Seeded demo datasets for interface design only
 docs/           Data rules, assumptions and limitations
 ```
@@ -55,14 +57,14 @@ pnpm --filter @ict/api dev
 pnpm --filter @ict/web dev
 ```
 
-Screens that already use real data (Live Market, Chart Analysis, ICT Trading Signals) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md) [docs/ict-detection-rules.md](docs/ict-detection-rules.md) and [docs/ict-models.md](docs/ict-models.md).
+Screens that already use real data (Live Market, Chart Analysis, ICT Trading Signals) switch to Deriv data once you are signed in and the API is running; otherwise they show labelled demo data. See [docs/market-data.md](docs/market-data.md) [docs/ict-detection-rules.md](docs/ict-detection-rules.md) and [docs/ict-models.md](docs/ict-models.md) and [docs/ai-analyst.md](docs/ai-analyst.md).
 
 Copy `.env.example` to `.env` for later stages. **Never commit `.env`** — this repository is public.
 
 ## Data sources
 
 - **Deriv API**: public market-data WebSocket for ticks, tick/candle history and the instrument list. No key is needed, and no trading calls exist in the code.
-- **Claude API** (Stage 6): AI analyst explanations over engine-computed facts.
+- **Claude API** (optional, `ANTHROPIC_API_KEY`): AI analyst explanations over engine-computed facts, and chart screenshot reading. Without it, the analyst gives an automatic engine summary.
 
 ## Licence
 

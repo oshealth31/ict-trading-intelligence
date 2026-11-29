@@ -4,6 +4,7 @@ import { MARKET_FEATURES, isMarketKind } from "@ict/core";
 import { isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
 import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ict/ict-engine";
 import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
+import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
 import { createSeriesLoader } from "./series";
 import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
@@ -20,6 +21,8 @@ export interface AppDeps {
   sseHeartbeatMs?: number;
   /** Short cache for candle loads (0 disables). */
   seriesCacheMs?: number;
+  /** AI analyst model; null = engine summary only. */
+  llm?: Llm | null;
 }
 
 declare module "fastify" {
@@ -94,7 +97,8 @@ export function buildApp(deps: AppDeps) {
 
   app.get("/health", async () => ({
     status: "ok",
-    stage: 5,
+    stage: 6,
+    ai: deps.llm ? "configured" : "not_configured",
     mode: "analysis-only",
     feed: deps.provider.status(),
     storage: deps.storeKind,
@@ -224,14 +228,11 @@ export function buildApp(deps: AppDeps) {
     MODELS.map(({ evaluate: _e, ...def }) => ({ ...def, defaults: DEFAULT_MODEL_CONFIG })),
   );
 
-  app.get<{ Querystring: { symbol?: string; market?: string } }>("/setups", async (req, reply) => {
-    const { symbol } = req.query;
-    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
-    const market = marketOf(symbol, req.query.market);
+  async function evaluateSetups(symbol: string, market: "forex" | "deriv") {
     const r = await computeMtf(symbol, market);
     const byTf = (tf: string) => r.analyses.find((a) => a.timeframe === tf) ?? null;
     const m5 = byTf("5M");
-    if (!m5 || !r.bars["5M"]) return reply.code(503).send({ error: "5-minute data unavailable, so no model can be evaluated.", missing: r.missing });
+    if (!m5 || !r.bars["5M"]) return { ok: false as const, r };
     const context = byTf("1H");
     const results = MODELS.map((m) => {
       const useM15 = m.entryTimeframe === "15M" && byTf("15M") && r.bars["15M"];
@@ -240,7 +241,75 @@ export function buildApp(deps: AppDeps) {
       const res = m.evaluate({ market, entry, entryBars, context, mtf: r.mtf });
       return market === "deriv" ? { ...res, derivStatus: toDerivStatus(res.status) } : res;
     });
-    return { symbol, market, asOf: m5.asOf, stale: r.stale, missing: r.missing, results };
+    return { ok: true as const, r, m5, results };
+  }
+
+  app.get<{ Querystring: { symbol?: string; market?: string } }>("/setups", async (req, reply) => {
+    const { symbol } = req.query;
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const market = marketOf(symbol, req.query.market);
+    const e = await evaluateSetups(symbol, market);
+    if (!e.ok) return reply.code(503).send({ error: "5-minute data unavailable, so no model can be evaluated.", missing: e.r.missing });
+    return { symbol, market, asOf: e.m5.asOf, stale: e.r.stale, missing: e.r.missing, results: e.results };
+  });
+
+  // ---------- AI analyst ----------
+
+  const aiLimiter = new LoginLimiter(20, 10 * 60 * 1000);
+
+  app.get("/ai/status", async () => ({ configured: !!deps.llm, model: deps.llm?.name ?? null }));
+
+  app.post<{ Body: { symbol?: unknown; question?: unknown; history?: unknown } }>("/ai/ask", async (req, reply) => {
+    const { symbol, question } = req.body ?? {};
+    if (typeof symbol !== "string" || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    if (typeof question !== "string" || !question.trim() || question.length > 1000) return reply.code(400).send({ error: "Ask a question of up to 1,000 characters." });
+    if (!aiLimiter.allow(req.user!.email)) return reply.code(429).send({ error: "Too many AI questions. Try again in a few minutes." });
+    const history = Array.isArray(req.body.history)
+      ? (req.body.history as Array<{ role?: unknown; text?: unknown }>).filter((h) => (h.role === "user" || h.role === "assistant") && typeof h.text === "string").map((h) => ({ role: h.role as "user" | "assistant", text: String(h.text).slice(0, 2000) })).slice(-6)
+      : [];
+    const market = marketOf(symbol);
+    const e = await evaluateSetups(symbol, market);
+    if (!e.ok) return reply.code(503).send({ error: "Market data unavailable, so the analyst has nothing verified to work from.", missing: e.r.missing });
+    const inst = (await deps.store.listInstruments(market)).find((i) => i.apiSymbol === symbol);
+    const sheet = buildFacts({
+      symbol,
+      instrument: inst?.name ?? symbol,
+      market,
+      decimals: inst?.decimals ?? 5,
+      mtf: e.r.mtf,
+      analyses: e.r.analyses.filter((a) => ["D", "4H", "1H", "15M", "5M"].includes(a.timeframe)),
+      lastClose: e.r.bars["5M"]!.at(-1)?.close ?? null,
+      setups: e.results,
+    });
+    let answer;
+    try {
+      answer = await ask(sheet, question.trim(), deps.llm ?? null, history);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      answer = { ...(await ask(sheet, question, null)), warnings: [`The AI service failed (${msg}). Showing the automatic engine summary instead.`] };
+    }
+    await deps.store
+      .saveAiMessage({ actor: req.user!.email, kind: "ask", symbol, question, answer: answer.answer, source: answer.source, model: answer.model, noTrade: answer.noTrade, warnings: answer.warnings, citedFacts: answer.citedFacts.map((f) => f.id) })
+      .catch(() => undefined);
+    return { ...answer, asOf: sheet.asOf, stale: e.r.stale, provenance: answer.source === "ai" ? "engine-facts+ai" : "engine-facts" };
+  });
+
+  app.post<{ Body: { imageBase64?: unknown; mediaType?: unknown; note?: unknown } }>("/ai/screenshot", { bodyLimit: 8 * 1024 * 1024 }, async (req, reply) => {
+    if (!deps.llm) return reply.code(503).send({ error: "Screenshot analysis needs the AI analyst (ANTHROPIC_API_KEY is not set)." });
+    const { imageBase64, mediaType, note } = req.body ?? {};
+    const types = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+    if (typeof imageBase64 !== "string" || !/^[A-Za-z0-9+/=]+$/.test(imageBase64.slice(0, 200)) || imageBase64.length > 7 * 1024 * 1024) return reply.code(400).send({ error: "Upload a PNG, JPEG, WebP or GIF under 5 MB." });
+    if (typeof mediaType !== "string" || !types.includes(mediaType)) return reply.code(400).send({ error: "Unsupported image type." });
+    if (!aiLimiter.allow(req.user!.email)) return reply.code(429).send({ error: "Too many AI requests. Try again in a few minutes." });
+    try {
+      const reading = await readScreenshot({ base64: imageBase64, mediaType: mediaType as "image/png" }, typeof note === "string" ? note.slice(0, 500) : "", deps.llm);
+      await deps.store
+        .saveAiMessage({ actor: req.user!.email, kind: "screenshot", symbol: null, question: typeof note === "string" ? note : "", answer: JSON.stringify(reading), source: "ai", model: reading.model, noTrade: null, warnings: reading.caveats, citedFacts: [] })
+        .catch(() => undefined);
+      return reading;
+    } catch (err) {
+      return reply.code(502).send({ error: `Screenshot analysis failed: ${err instanceof Error ? err.message : String(err)}` });
+    }
   });
 
   // ---------- live stream (Server-Sent Events) ----------

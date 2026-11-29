@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
+    "@ict/ai-analyst": "workspace:*",
     "@ict/core": "workspace:*",
     "@ict/ict-engine": "workspace:*",
     "@ict/ict-models": "workspace:*",

@@ -1,4 +1,5 @@
 import { DerivClient } from "@ict/market-data";
+import { AnthropicLlm } from "@ict/ai-analyst";
 import { buildApp } from "./app";
 import { authConfigFromEnv } from "./auth";
 import { createPgStore } from "./db";
@@ -11,6 +12,8 @@ const url = env.DERIV_PUBLIC_WS_URL ?? "wss://api.derivws.com/trading/v1/options
 const provider = new DerivClient({ url });
 const store = env.DATABASE_URL ? createPgStore(env.DATABASE_URL) : createMemoryStore();
 const auth = authConfigFromEnv(env);
+const llm = env.ANTHROPIC_API_KEY ? new AnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5" }) : null;
+if (!llm) console.warn("ANTHROPIC_API_KEY not set: the AI analyst returns the automatic engine summary only.");
 
 if (env.DATABASE_URL) {
   const applied = await store.migrate();
@@ -35,6 +38,7 @@ const app = buildApp({
   auth,
   storeKind: env.DATABASE_URL ? "postgres" : "memory",
   secureCookies: env.NODE_ENV === "production",
+  llm,
 });
 
 app

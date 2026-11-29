@@ -26,6 +26,9 @@ importers:
       '@ict/ict-engine':
         specifier: workspace:*
         version: link:../../packages/ict-engine
+      '@ict/ict-models':
+        specifier: workspace:*
+        version: link:../../packages/ict-models
       '@ict/market-data':
         specifier: workspace:*
         version: link:../../packages/market-data
@@ -72,6 +75,9 @@ importers:
       '@ict/ict-engine':
         specifier: workspace:*
         version: link:../../packages/ict-engine
+      '@ict/ict-models':
+        specifier: workspace:*
+        version: link:../../packages/ict-models
       '@ict/market-data':
         specifier: workspace:*
         version: link:../../packages/market-data
@@ -147,6 +153,28 @@ importers:
         specifier: workspace:*
         version: link:../core
     devDependencies:
+      typescript:
+        specifier: ~5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@22.20.7)(vite@8.4.0(@types/node@22.20.7)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
+  packages/ict-models:
+    dependencies:
+      '@ict/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ict/ict-engine':
+        specifier: workspace:*
+        version: link:../ict-engine
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.7
+        version: 22.20.7
+      tsx:
+        specifier: ^4.20.0
+        version: 4.23.15
       typescript:
         specifier: ~5.9.3
         version: 5.9.3

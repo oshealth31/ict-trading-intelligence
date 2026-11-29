@@ -15,6 +15,7 @@
     "@ict/core": "workspace:*",
     "@ict/demo-data": "workspace:*",
     "@ict/ict-engine": "workspace:*",
+    "@ict/ict-models": "workspace:*",
     "@ict/market-data": "workspace:*",
     "clsx": "^2.1.1",
     "jose": "^6.2.18",

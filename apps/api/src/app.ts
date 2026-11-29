@@ -2,7 +2,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import { MARKET_FEATURES, isMarketKind } from "@ict/core";
 import { isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
-import { analyze, keyLevels, multiTimeframe } from "@ict/ict-engine";
+import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ict/ict-engine";
+import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
 import { createSeriesLoader } from "./series";
 import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
@@ -93,7 +94,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get("/health", async () => ({
     status: "ok",
-    stage: 4,
+    stage: 5,
     mode: "analysis-only",
     feed: deps.provider.status(),
     storage: deps.storeKind,
@@ -179,45 +180,67 @@ export function buildApp(deps: AppDeps) {
     return { series: r.data, analysis, market, notes: [keys.note, market === "deriv" ? "Synthetic index: liquidity levels are chart-based, not verified orders; no Forex sessions apply." : null].filter(Boolean) };
   });
 
-  app.get<{ Querystring: { symbol?: string; market?: string } }>("/analysis/mtf", async (req, reply) => {
-    const { symbol } = req.query;
-    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
-    const market = marketOf(symbol, req.query.market);
-    const tfs = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
+  const MTF_TFS = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
+
+  /** Loads every timeframe once (cached) and builds the top-down view. */
+  async function computeMtf(symbol: string, market: "forex" | "deriv") {
     const keys = await keyLevelsFor(symbol, market, "key");
-    const results = [];
+    const analyses: Analysis[] = [];
+    const bars: Record<string, Bar[]> = {};
     const missing: Array<{ timeframe: string; error: unknown }> = [];
     let stale = false;
-    for (const tf of tfs) {
+    for (const tf of MTF_TFS) {
       const r = await loadSeries(symbol, tf, tf === "M" ? 60 : tf === "W" ? 104 : 300);
       if (!r.ok) {
         missing.push({ timeframe: tf, error: r.body.error });
         continue;
       }
       if (r.data.provenance === "stale") stale = true;
-      results.push(analyze({ bars: r.data.candles.filter((c) => c.complete), timeframe: tf, keyLevels: keys.levels }));
+      bars[tf] = r.data.candles.filter((c) => c.complete);
+      analyses.push(analyze({ bars: bars[tf]!, timeframe: tf, keyLevels: keys.levels }));
     }
-    if (!results.length) return reply.code(503).send({ error: "No timeframe could be loaded.", missing });
-    const mtf = multiTimeframe(results);
+    return { analyses, bars, missing, stale, mtf: analyses.length ? multiTimeframe(analyses) : null };
+  }
+
+  app.get<{ Querystring: { symbol?: string; market?: string } }>("/analysis/mtf", async (req, reply) => {
+    const { symbol } = req.query;
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const market = marketOf(symbol, req.query.market);
+    const r = await computeMtf(symbol, market);
+    if (!r.mtf) return reply.code(503).send({ error: "No timeframe could be loaded.", missing: r.missing });
     return {
       symbol,
       market,
-      mtf,
-      perTimeframe: results.map((a) => ({ timeframe: a.timeframe, asOf: a.asOf, trend: a.trend, dealingRange: a.dealingRange, liquidityTargets: a.liquidityTargets })),
-      missing,
-      stale,
+      mtf: r.mtf,
+      perTimeframe: r.analyses.map((a) => ({ timeframe: a.timeframe, asOf: a.asOf, trend: a.trend, dealingRange: a.dealingRange, liquidityTargets: a.liquidityTargets })),
+      missing: r.missing,
+      stale: r.stale,
     };
   });
 
-  app.get<{ Querystring: { symbol?: string; count?: string } }>("/ticks", async (req, reply) => {
+  // ---------- ICT models ----------
+
+  app.get("/models", async () =>
+    MODELS.map(({ evaluate: _e, ...def }) => ({ ...def, defaults: DEFAULT_MODEL_CONFIG })),
+  );
+
+  app.get<{ Querystring: { symbol?: string; market?: string } }>("/setups", async (req, reply) => {
     const { symbol } = req.query;
-    if (!symbol || !/^\w{2,30}$/.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
-    const count = Math.min(5000, Math.max(1, Number(req.query.count ?? 500) || 500));
-    try {
-      return { symbol, provenance: "ticks", ticks: await deps.provider.getTicks(symbol, { count }) };
-    } catch (e) {
-      return reply.code(503).send({ error: "Tick data unavailable.", detail: e instanceof Error ? e.message : String(e), provenance: "unavailable" });
-    }
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const market = marketOf(symbol, req.query.market);
+    const r = await computeMtf(symbol, market);
+    const byTf = (tf: string) => r.analyses.find((a) => a.timeframe === tf) ?? null;
+    const m5 = byTf("5M");
+    if (!m5 || !r.bars["5M"]) return reply.code(503).send({ error: "5-minute data unavailable, so no model can be evaluated.", missing: r.missing });
+    const context = byTf("1H");
+    const results = MODELS.map((m) => {
+      const useM15 = m.entryTimeframe === "15M" && byTf("15M") && r.bars["15M"];
+      const entry = useM15 ? byTf("15M")! : m5;
+      const entryBars = useM15 ? r.bars["15M"]! : r.bars["5M"]!;
+      const res = m.evaluate({ market, entry, entryBars, context, mtf: r.mtf });
+      return market === "deriv" ? { ...res, derivStatus: toDerivStatus(res.status) } : res;
+    });
+    return { symbol, market, asOf: m5.asOf, stale: r.stale, missing: r.missing, results };
   });
 
   // ---------- live stream (Server-Sent Events) ----------

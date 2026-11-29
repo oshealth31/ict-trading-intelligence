@@ -111,6 +111,24 @@ describe("API with a mock Deriv feed", () => {
     expect(body.mtf.steps).toHaveLength(10);
   });
 
+  it("lists the seven model definitions", async () => {
+    const r = await app.inject({ method: "GET", url: "/models", headers: { cookie } });
+    expect(r.json().map((m: { id: string }) => m.id)).toHaveLength(7);
+    expect(r.json()[0].conditions.length).toBeGreaterThan(3);
+  });
+
+  it("evaluates every model for a symbol, with Deriv statuses on synthetics", async () => {
+    const r = await app.inject({ method: "GET", url: "/setups?symbol=R_75", headers: { cookie } });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.results).toHaveLength(7);
+    for (const x of body.results) {
+      expect(["Monitoring", "Confirmed setup", "No trade"]).toContain(x.derivStatus);
+      expect(x.statisticallyValidated).toBe(false);
+    }
+    expect(body.results.find((x: { modelId: string }) => x.modelId === "silver-bullet").status).toBe("No trade");
+  });
+
   it("serves stored bars labelled stale when the feed goes down, and 503 when nothing is stored", async () => {
     await server.close();
     // Wait for the client to give up.

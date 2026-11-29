@@ -2,6 +2,7 @@
 
 import type { Candle, DiscoveredInstrument, FeedStatus, Tick } from "@ict/market-data";
 import type { Analysis, MultiTimeframe } from "@ict/ict-engine";
+import type { ModelResult } from "@ict/ict-models";
 
 /** All calls go through the web origin (/api → API server). */
 async function get<T>(path: string): Promise<T> {
@@ -49,6 +50,7 @@ export const api = {
   analysis: (symbol: string, tf: string, count = 300) =>
     get<{ series: CandlesResponse; analysis: Analysis; market: string; notes: string[] }>(`/analysis?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),
   mtf: (symbol: string) => get<{ mtf: MultiTimeframe; missing: Array<{ timeframe: string }>; stale: boolean }>(`/analysis/mtf?symbol=${encodeURIComponent(symbol)}`),
+  setups: (symbol: string) => get<{ results: Array<ModelResult & { derivStatus?: string }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> }>(`/setups?symbol=${encodeURIComponent(symbol)}`),
   ticks: (symbol: string, count = 500) => get<{ ticks: Tick[] }>(`/ticks?symbol=${encodeURIComponent(symbol)}&count=${count}`),
   async login(email: string, password: string) {
     const res = await fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password }), credentials: "same-origin" });

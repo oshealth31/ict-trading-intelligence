@@ -29,6 +29,8 @@ export async function startMockDeriv(
     endEpoch?: () => number;
     /** Optional price series for local checks; the default is a gentle zigzag. */
     candles?: (granularity: number, end: number, count: number) => MockCandle[];
+    /** Makes candle requests fail, e.g. to mimic the feed refusing some timeframes. */
+    candleError?: (granularity: number) => { code: string; message: string } | null;
     /**
      * Tick history as [epoch, quote] pairs. ticks_history then honours
      * start/end/count like the real API: a full page is the newest `count`
@@ -83,6 +85,8 @@ export async function startMockDeriv(
         const count = Math.min(Number(req.count ?? 10), opts.historyPageCap ?? Infinity);
         const e0 = req.end && req.end !== "latest" ? Number(req.end) : endEpoch();
         const end = e0 - (e0 % g);
+        const failure = opts.candleError?.(g);
+        if (failure) return send({ msg_type: "candles", error: failure });
         if (opts.candles) return send({ msg_type: "candles", candles: opts.candles(g, end, count), pip_size: 5 });
         const candles = Array.from({ length: count }, (_, i) => {
           const epoch = end - (count - 1 - i) * g;

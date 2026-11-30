@@ -117,7 +117,7 @@ describe("Stage H: /dashboard", () => {
     server = await startMockDeriv(0, { endEpoch: () => NOW, candles });
     provider = new DerivClient({ url: server.url, now: () => NOW * 1000 });
     const auth = { adminEmail: "a@example.com", adminPasswordHash: await hash("a long enough passphrase", { algorithm: 2 }), sessionSecret: "s".repeat(40) };
-    app = buildApp({ provider, store: createMemoryStore(), auth, storeKind: "memory", fetch: offline, now: () => NOW * 1000 });
+    app = buildApp({ provider, store: createMemoryStore(), auth, storeKind: "memory", fetch: offline, now: () => NOW * 1000, dashboardRetryMs: 0 });
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { email: "a@example.com", password: "a long enough passphrase" } });
     cookie = String(login.headers["set-cookie"]).split(";")[0]!;
     await app.inject({ method: "GET", url: "/instruments?refresh=1", headers: { cookie } });
@@ -186,6 +186,26 @@ describe("Stage H: /dashboard", () => {
       expect(fromDash).toEqual(fromSetups);
     }
   });
+
+  it("hides statuses when a higher timeframe cannot be loaded", async () => {
+    const store = createMemoryStore();
+    // A feed whose daily candles always fail: the monthly, weekly and daily charts are missing.
+    const flaky = await startMockDeriv(0, { endEpoch: () => NOW, candles, candleError: (g) => (g === 86400 ? { code: "RateLimit", message: "Rate limit reached." } : null) });
+    const p2 = new DerivClient({ url: flaky.url, now: () => NOW * 1000 });
+    const auth = { adminEmail: "a@example.com", adminPasswordHash: await hash("a long enough passphrase", { algorithm: 2 }), sessionSecret: "s".repeat(40) };
+    const app2 = buildApp({ provider: p2, store, auth, storeKind: "memory", fetch: offline, now: () => NOW * 1000, dashboardRetryMs: 0 });
+    const login = await app2.inject({ method: "POST", url: "/auth/login", payload: { email: "a@example.com", password: "a long enough passphrase" } });
+    const c2 = String(login.headers["set-cookie"]).split(";")[0]!;
+    await app2.inject({ method: "GET", url: "/instruments?refresh=1", headers: { cookie: c2 } });
+    await app2.inject({ method: "PUT", url: "/dashboard/watchlist", headers: { cookie: c2 }, payload: { forex: [], deriv: ["R_75"] } });
+    const d = (await app2.inject({ method: "GET", url: "/dashboard", headers: { cookie: c2 } })).json();
+    const item = d.deriv.items[0];
+    expect(item.error).toMatch(/Statuses are hidden/);
+    expect(item.strategies).toEqual([]);
+    expect(item.missing).toEqual(expect.arrayContaining(["D"]));
+    p2.close();
+    await flaky.close();
+  }, 60_000);
 
   it("serves the cached summary within 90 seconds, and rebuilds on refresh", async () => {
     expect((await get("/dashboard")).json().cached).toBe(true);

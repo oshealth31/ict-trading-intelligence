@@ -221,6 +221,6 @@ The request field is `underlying_symbol` (`symbol` is rejected). Stop-loss limit
 
 **Watchlist.** `GET/PUT /dashboard/watchlist`, at most 6 per market (each symbol loads every timeframe). Symbols are checked against the feed's list, and each market accepts only its own kind.
 
-**Cost.** The summary is built one symbol at a time (live, parallel loads made the feed drop the monthly and weekly requests, which changed the HTF bias; a symbol with a missing timeframe is retried once and then shown with a "Missing" badge) and cached for 90 seconds per user. `?refresh=1` rebuilds it. The start-up self-check builds it once, which also warms the cache.
+**Cost.** The summary is built one symbol at a time (live, parallel loads made the feed drop the monthly and weekly requests, which changed the HTF bias; a symbol with a missing timeframe is retried twice after a pause; if a higher timeframe (M, W, D, 4H, 1H) is still missing, its statuses are hidden with the reason, because the bias would be worked out without it) and cached for 90 seconds per user. `?refresh=1` rebuilds it. The start-up self-check builds it once, which also warms the cache.
 
 **Deep links.** `/signals?symbol=…` and `/chart-analysis?symbol=…` open that instrument.

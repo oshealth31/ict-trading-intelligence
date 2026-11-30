@@ -55,6 +55,8 @@ export interface AppDeps {
   tickPageDelayMs?: number;
   /** Start-up check also runs two real 1-day tick backtests (server only, never in tests). */
   selfCheckTickBacktests?: boolean;
+  /** Pause before retrying a dashboard symbol whose timeframes did not all load (tests use 0). */
+  dashboardRetryMs?: number;
 }
 
 declare module "fastify" {
@@ -706,6 +708,8 @@ export function buildApp(deps: AppDeps) {
   });
 
   const DASHBOARD_TTL_MS = 90_000;
+  /** Timeframes the HTF bias is built from: a gap in any of them hides the statuses. */
+  const HTF_FOR_BIAS = ["M", "W", "D", "4H", "1H"];
   const dashboardCache = new Map<string, { at: number; data: Record<string, unknown> }>();
   const dashboardJobs = new Map<string, Promise<Record<string, unknown>>>();
 
@@ -721,8 +725,21 @@ export function buildApp(deps: AppDeps) {
     const evaluate = async (symbol: string, market: "forex" | "deriv") => {
       try {
         let e = await evaluateSetups(symbol, market, actor);
-        // A timeframe that failed to load changes the HTF bias; try once more before reporting it.
-        if (e.r.missing.length) e = await evaluateSetups(symbol, market, actor);
+        // A timeframe that failed to load changes the HTF bias: retry after a pause.
+        for (let i = 0; i < 2 && e.r.missing.length; i++) {
+          await new Promise((res) => setTimeout(res, deps.dashboardRetryMs ?? 2000));
+          e = await evaluateSetups(symbol, market, actor);
+        }
+        const htfGap = e.r.missing.filter((m) => HTF_FOR_BIAS.includes(m.timeframe));
+        if (htfGap.length) {
+          // Never show statuses whose bias was worked out without the higher timeframes.
+          return {
+            symbol,
+            ok: false,
+            error: `Could not load the ${htfGap.map((m) => m.timeframe).join("/")} chart (${String(htfGap[0]!.error ?? "no reason given")}). Statuses are hidden because the bias would be worked out without it; open Signals for this instrument.`,
+            missing: e.r.missing.map((m) => m.timeframe),
+          };
+        }
         const base = {
           symbol,
           price: lastClose(e.r.bars["1M"]) ?? lastClose(e.r.bars["5M"]),

@@ -1,6 +1,6 @@
 import { FOREX_INSTRUMENTS } from "@ict/core";
 import { apiSymbolFromForex, forexSymbolFromApi } from "@ict/market-data";
-import { DEFAULT_PROFILE, evaluate, positionSize, ratesNeeded, summarise, tradePnl, SizingError, type Rates, type RiskEvaluation, type RiskProfile, type SizeResult, type TradeRecord } from "@ict/risk";
+import { DEFAULT_PROFILE, evaluate, positionSize, ratesNeeded, summarise, tradePnl, SizingError, type Rates, type RiskEvaluation, type NewsContext, type RiskProfile, type SizeResult, type TradeRecord } from "@ict/risk";
 import type { ModelResult } from "@ict/ict-models";
 import type { Store, StoredTrade } from "./db";
 import type { SeriesResult } from "./series";
@@ -50,7 +50,7 @@ export function validateProfile(input: Record<string, unknown>, current: RiskPro
   return errors.length ? { ok: false, error: errors.join(" ") } : { ok: true, profile: p };
 }
 
-export function createRiskService(store: Store, load: Loader, now: () => number = () => Date.now()) {
+export function createRiskService(store: Store, load: Loader, now: () => number = () => Date.now(), news: (actor: string) => Promise<NewsContext> = async () => ({ connected: false, windows: [] })) {
   const nowS = () => Math.floor(now() / 1000);
 
   async function getProfile(actor: string): Promise<RiskProfile> {
@@ -87,7 +87,7 @@ export function createRiskService(store: Store, load: Loader, now: () => number 
     if (r.missing.length) throw new SizingError(`Live conversion rate unavailable for ${r.missing.join(", ")}; position size not calculated.`, "missing_rate");
     const riskPct = Math.min(req.riskPct ?? profile.riskPct, profile.maxRiskPct);
     const size = positionSize({ symbol, accountCurrency: profile.accountCurrency, balance: profile.balance, riskPct, entry: req.entry, stop: req.stop, target: req.target ?? null, rates: r.rates });
-    const evaluation = evaluate(profile, (await trades(actor)).map(toRecord), { symbol, market: "forex", direction: req.entry > req.stop ? "long" : "short", riskAmount: size.actualRisk, rr: size.rr }, nowS());
+    const evaluation = evaluate(profile, (await trades(actor)).map(toRecord), { symbol, market: "forex", direction: req.entry > req.stop ? "long" : "short", riskAmount: size.actualRisk, rr: size.rr }, nowS(), await news(actor));
     if (!size.canTrade) evaluation.checks.unshift({ id: "lot", label: "Minimum lot size", result: "fail", detail: size.notes[0] ?? "Below the minimum lot." }), (evaluation.allowed = false);
     return { size, evaluation, profile, ratesUsed: r.rates };
   }

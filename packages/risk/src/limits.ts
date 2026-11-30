@@ -147,9 +147,16 @@ function exposure(symbol: string, direction: "long" | "short"): Array<{ ccy: str
 /**
  * Every protection the system applies before a trade may be recommended.
  * Any "fail" blocks the recommendation; "warn" is shown but does not block.
- * (News windows arrive with the economic calendar in Stage 8 and are passed in.)
+ * News windows come from the economic calendar; `connected: false` means the
+ * calendar could not be loaded, which is shown as a warning, never as "clear".
  */
-export function evaluate(profile: RiskProfile, trades: TradeRecord[], proposal: Proposal, now: number, news: Array<{ title: string; from: number; to: number }> = []): RiskEvaluation {
+export interface NewsContext {
+  connected: boolean;
+  /** Blackout windows; those with a currency only apply to symbols exposed to it. */
+  windows: Array<{ title: string; currency?: string; from: number; to: number }>;
+}
+
+export function evaluate(profile: RiskProfile, trades: TradeRecord[], proposal: Proposal, now: number, news: NewsContext = { connected: false, windows: [] }): RiskEvaluation {
   const s = summarise(profile, trades, now);
   const checks: RiskCheck[] = [];
   const pct = (v: number) => new Decimal(v).div(profile.balance).mul(100).toDecimalPlaces(2).toNumber();
@@ -228,13 +235,21 @@ export function evaluate(profile: RiskProfile, trades: TradeRecord[], proposal: 
     );
   }
 
-  const inNews = news.find((n) => now >= n.from && now <= n.to);
+  const ccys = exposure(proposal.symbol, proposal.direction).map((e) => e.ccy);
+  const relevant = news.windows.filter((w) => !w.currency || ccys.includes(w.currency)).sort((a, b) => a.from - b.from);
+  const inNews = relevant.find((n) => now >= n.from && now <= n.to);
+  const soon = relevant.find((n) => n.from > now && n.from - now <= 3600);
+  const mins = (t: number) => Math.max(1, Math.round((t - now) / 60));
   checks.push(
     proposal.market === "deriv"
       ? { id: "news", label: "News window", result: "pass", detail: "Not applicable to synthetic indices." }
-      : inNews
-        ? { id: "news", label: "News window", result: "fail", detail: `Inside the restricted window for ${inNews.title}.` }
-        : { id: "news", label: "News window", result: news.length ? "pass" : "warn", detail: news.length ? "No restricted news window now." : "Economic calendar not connected yet (Stage 8): news windows are not checked." },
+      : !news.connected
+        ? { id: "news", label: "News window", result: "warn", detail: "Economic calendar unavailable right now: news windows are not checked. Check the calendar yourself before trading." }
+        : inNews
+          ? { id: "news", label: "News window", result: "fail", detail: `Inside the blackout for ${inNews.title}${inNews.currency ? ` (${inNews.currency})` : ""}; it ends in ${mins(inNews.to)} min.` }
+          : soon
+            ? { id: "news", label: "News window", result: "warn", detail: `Blackout for ${soon.title}${soon.currency ? ` (${soon.currency})` : ""} starts in ${mins(soon.from)} min. A trade opened now would be live through the release.` }
+            : { id: "news", label: "News window", result: "pass", detail: `No blackout for ${ccys.join("/")} now or in the next hour.` },
   );
 
   return { allowed: checks.every((c) => c.result !== "fail"), checks, summary: s };

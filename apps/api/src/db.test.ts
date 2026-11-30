@@ -73,4 +73,31 @@ describe.skipIf(!url)("Postgres store", () => {
   it("writes audit entries", async () => {
     await expect(store.audit("admin", "login", { ok: true })).resolves.toBeUndefined();
   });
+
+  it("stores settings, the source cache and your own calendar events", async () => {
+    await store.saveSetting("a@x", "blackout", { high: { minutesBefore: 30, minutesAfter: 30 } });
+    await store.saveSetting("a@x", "blackout", { high: null });
+    expect(await store.getSetting("a@x", "blackout")).toEqual({ high: null });
+    expect(await store.getSetting("a@x", "missing")).toBeNull();
+    await store.saveCache("feed:bls", "BEGIN:VCALENDAR", 1_800_000_000);
+    expect(await store.getCache("feed:bls")).toEqual({ value: "BEGIN:VCALENDAR", fetchedAt: 1_800_000_000 });
+    const e = await store.addManualEvent({ actor: "a@x", title: "Speech", currency: "USD", impact: "high", time: 1_800_000_000, previous: null, forecast: null, actual: null, sourceUrl: null, note: "" });
+    expect((await store.updateManualEvent("a@x", e.id, { actual: "done" }))!.actual).toBe("done");
+    expect(await store.updateManualEvent("other", e.id, { actual: "x" })).toBeNull();
+    expect(await store.listManualEvents("a@x")).toHaveLength(1);
+    expect(await store.deleteManualEvent("a@x", e.id)).toBe(true);
+  });
+
+  it("stores notifications once per dedupe key and tracks read state", async () => {
+    const n = { actor: "a@x", dedupeKey: "mss:1", kind: "mss", severity: "important" as const, title: "MSS", body: "b", symbol: "R_75", data: { x: 1 }, createdAt: 1_800_000_000 };
+    const first = await store.addNotification(n);
+    expect(first).toMatchObject({ title: "MSS", readAt: null, data: { x: 1 } });
+    expect(await store.addNotification(n)).toBeNull();
+    await store.addNotification({ ...n, dedupeKey: "mss:2", createdAt: 1_800_000_100 });
+    expect((await store.listNotifications("a@x", 10)).map((x) => x.createdAt)).toEqual([1_800_000_100, 1_800_000_000]);
+    await store.markNotificationsRead("a@x", [first!.id], 1_800_000_200);
+    expect(await store.unreadNotifications("a@x")).toBe(1);
+    await store.markNotificationsRead("a@x", "all", 1_800_000_300);
+    expect(await store.unreadNotifications("a@x")).toBe(0);
+  });
 });

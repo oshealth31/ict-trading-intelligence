@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@ict/ai-analyst": "workspace:*",
+    "@ict/calendar": "workspace:*",
     "@ict/core": "workspace:*",
     "@ict/demo-data": "workspace:*",
     "@ict/ict-engine": "workspace:*",

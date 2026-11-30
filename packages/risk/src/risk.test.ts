@@ -112,7 +112,7 @@ describe("protections", () => {
   const proposal = { symbol: "EUR/USD", market: "forex" as const, direction: "long" as const, riskAmount: 50, rr: 2.5 };
   const fail = (e: ReturnType<typeof evaluate>, id: string) => e.checks.find((c) => c.id === id)?.result;
 
-  it("allows a clean trade (news is a warning until the calendar exists)", () => {
+  it("allows a clean trade (news is a warning when the calendar is unavailable)", () => {
     const e = evaluate(DEFAULT_PROFILE, [], proposal, now);
     expect(e.allowed).toBe(true);
     expect(fail(e, "news")).toBe("warn");
@@ -158,12 +158,23 @@ describe("protections", () => {
     expect(fail(evaluate(DEFAULT_PROFILE, [open], opposite, now), "correlation")).toBe("pass");
   });
 
-  it("blocks inside a news window", () => {
-    expect(fail(evaluate(DEFAULT_PROFILE, [], proposal, now, [{ title: "US CPI", from: now - 600, to: now + 600 }]), "news")).toBe("fail");
+  it("blocks inside a news window for the symbol's currencies only", () => {
+    const cpi = { connected: true, windows: [{ title: "US CPI", currency: "USD", from: now - 600, to: now + 600 }] };
+    expect(fail(evaluate(DEFAULT_PROFILE, [], proposal, now, cpi), "news")).toBe("fail");
+    expect(fail(evaluate(DEFAULT_PROFILE, [], { ...proposal, symbol: "EUR/GBP" }, now, cpi), "news")).toBe("pass");
+  });
+
+  it("warns when a blackout starts within the hour, passes when clear", () => {
+    const soon = { connected: true, windows: [{ title: "FOMC", currency: "USD", from: now + 1200, to: now + 4800 }] };
+    const e = evaluate(DEFAULT_PROFILE, [], proposal, now, soon);
+    expect(fail(e, "news")).toBe("warn");
+    expect(e.checks.find((c) => c.id === "news")!.detail).toMatch(/starts in 20 min/);
+    expect(e.allowed).toBe(true);
+    expect(fail(evaluate(DEFAULT_PROFILE, [], proposal, now, { connected: true, windows: [] }), "news")).toBe("pass");
   });
 
   it("does not apply news or currency correlation to synthetics", () => {
-    const e = evaluate(DEFAULT_PROFILE, [], { ...proposal, symbol: "R_75", market: "deriv" }, now, [{ title: "US CPI", from: now - 1, to: now + 1 }]);
+    const e = evaluate(DEFAULT_PROFILE, [], { ...proposal, symbol: "R_75", market: "deriv" }, now, { connected: true, windows: [{ title: "US CPI", currency: "USD", from: now - 1, to: now + 1 }] });
     expect(fail(e, "news")).toBe("pass");
     expect(e.checks.find((c) => c.id === "correlation")).toBeUndefined();
   });

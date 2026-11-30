@@ -1,5 +1,5 @@
 import type { Candle, DiscoveredInstrument, SeriesKind } from "@ict/market-data";
-import type { AiMessage, Store, StoredTrade } from "./db";
+import type { AiMessage, ManualEvent, Store, StoredNotification, StoredTrade } from "./db";
 
 /**
  * In-memory Store with the same rules as the Postgres store (complete bars
@@ -14,6 +14,12 @@ export function createMemoryStore(): Store {
   const profiles = new Map<string, Record<string, unknown>>();
   const trades: StoredTrade[] = [];
   let tradeId = 0;
+  const settings = new Map<string, unknown>();
+  const cache = new Map<string, { value: string; fetchedAt: number }>();
+  const events: ManualEvent[] = [];
+  let eventId = 0;
+  const notes: Array<StoredNotification & { dedupeKey: string }> = [];
+  let noteId = 0;
 
   return {
     async migrate() {
@@ -71,6 +77,59 @@ export function createMemoryStore(): Store {
       if (!t) return null;
       Object.assign(t, { exit, pnl, closedAt });
       return t;
+    },
+    async getSetting(actor, key) {
+      const v = settings.get(`${actor}|${key}`);
+      return v === undefined ? null : structuredClone(v);
+    },
+    async saveSetting(actor, key, value) {
+      settings.set(`${actor}|${key}`, structuredClone(value));
+    },
+    async getCache(key) {
+      return cache.get(key) ?? null;
+    },
+    async saveCache(key, value, fetchedAt) {
+      cache.set(key, { value, fetchedAt });
+    },
+    async listManualEvents(actor) {
+      return events.filter((e) => e.actor === actor).sort((a, b) => a.time - b.time).map((e) => ({ ...e }));
+    },
+    async addManualEvent(e) {
+      const row = { ...e, id: String(++eventId) };
+      events.push(row);
+      return { ...row };
+    },
+    async updateManualEvent(actor, id, patch) {
+      const e = events.find((x) => x.actor === actor && x.id === id);
+      if (!e) return null;
+      for (const k of ["previous", "forecast", "actual", "note"] as const) if (patch[k] !== undefined) (e as unknown as Record<string, unknown>)[k] = patch[k];
+      return { ...e };
+    },
+    async deleteManualEvent(actor, id) {
+      const i = events.findIndex((x) => x.actor === actor && x.id === id);
+      if (i < 0) return false;
+      events.splice(i, 1);
+      return true;
+    },
+    async addNotification(n) {
+      if (notes.some((x) => x.actor === n.actor && x.dedupeKey === n.dedupeKey)) return null;
+      const row = { ...n, id: String(++noteId), readAt: null };
+      notes.push(row);
+      const { dedupeKey: _d, ...out } = row;
+      return out;
+    },
+    async listNotifications(actor, limit) {
+      return notes
+        .filter((x) => x.actor === actor)
+        .sort((a, b) => b.createdAt - a.createdAt || Number(b.id) - Number(a.id))
+        .slice(0, limit)
+        .map(({ dedupeKey: _d, ...x }) => ({ ...x }));
+    },
+    async unreadNotifications(actor) {
+      return notes.filter((x) => x.actor === actor && x.readAt === null).length;
+    },
+    async markNotificationsRead(actor, ids, at) {
+      for (const x of notes) if (x.actor === actor && x.readAt === null && (ids === "all" || ids.includes(x.id))) x.readAt = at;
     },
     async close() {},
   };

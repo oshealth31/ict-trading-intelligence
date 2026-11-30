@@ -20,7 +20,86 @@ export interface Store {
   listTrades(actor: string, sinceEpoch: number): Promise<StoredTrade[]>;
   addTrade(t: Omit<StoredTrade, "id" | "exit" | "pnl" | "closedAt">): Promise<StoredTrade>;
   closeTrade(actor: string, id: string, exit: number, pnl: number, closedAt: number): Promise<StoredTrade | null>;
+  getSetting(actor: string, key: string): Promise<unknown | null>;
+  saveSetting(actor: string, key: string, value: unknown): Promise<void>;
+  getCache(key: string): Promise<{ value: string; fetchedAt: number } | null>;
+  saveCache(key: string, value: string, fetchedAt: number): Promise<void>;
+  listManualEvents(actor: string): Promise<ManualEvent[]>;
+  addManualEvent(e: Omit<ManualEvent, "id">): Promise<ManualEvent>;
+  updateManualEvent(actor: string, id: string, patch: Partial<Pick<ManualEvent, "previous" | "forecast" | "actual" | "note">>): Promise<ManualEvent | null>;
+  deleteManualEvent(actor: string, id: string): Promise<boolean>;
+  /** Returns null when an alert with the same dedupe key already exists. */
+  addNotification(n: NewNotification): Promise<StoredNotification | null>;
+  listNotifications(actor: string, limit: number): Promise<StoredNotification[]>;
+  unreadNotifications(actor: string): Promise<number>;
+  markNotificationsRead(actor: string, ids: string[] | "all", at: number): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface ManualEvent {
+  id: string;
+  actor: string;
+  title: string;
+  currency: string;
+  impact: "high" | "medium" | "low";
+  time: number;
+  previous: string | null;
+  forecast: string | null;
+  actual: string | null;
+  sourceUrl: string | null;
+  note: string;
+}
+
+export type Severity = "info" | "warning" | "important";
+
+export interface NewNotification {
+  actor: string;
+  dedupeKey: string;
+  kind: string;
+  severity: Severity;
+  title: string;
+  body: string;
+  symbol: string | null;
+  data: Record<string, unknown>;
+  createdAt: number;
+}
+
+export interface StoredNotification extends Omit<NewNotification, "dedupeKey"> {
+  id: string;
+  readAt: number | null;
+}
+
+const epoch = (v: unknown) => (v ? Math.floor(new Date(v as string).getTime() / 1000) : null);
+
+function rowToEvent(r: Record<string, unknown>): ManualEvent {
+  return {
+    id: String(r.id),
+    actor: String(r.actor),
+    title: String(r.title),
+    currency: String(r.currency),
+    impact: r.impact as ManualEvent["impact"],
+    time: epoch(r.event_time)!,
+    previous: (r.previous as string | null) ?? null,
+    forecast: (r.forecast as string | null) ?? null,
+    actual: (r.actual as string | null) ?? null,
+    sourceUrl: (r.source_url as string | null) ?? null,
+    note: String(r.note ?? ""),
+  };
+}
+
+function rowToNotification(r: Record<string, unknown>): StoredNotification {
+  return {
+    id: String(r.id),
+    actor: String(r.actor),
+    kind: String(r.kind),
+    severity: r.severity as Severity,
+    title: String(r.title),
+    body: String(r.body),
+    symbol: (r.symbol as string | null) ?? null,
+    data: (r.data as Record<string, unknown>) ?? {},
+    createdAt: epoch(r.created_at)!,
+    readAt: epoch(r.read_at),
+  };
 }
 
 export interface StoredTrade {
@@ -228,6 +307,83 @@ export function createPgStore(connectionString: string): Store {
     async closeTrade(actor, id, exit, pnl, closedAt) {
       const r = await pool.query("UPDATE trades SET exit_price = $3, pnl = $4, closed_at = $5 WHERE actor = $1 AND id = $2 AND closed_at IS NULL RETURNING *", [actor, id, exit, pnl, new Date(closedAt * 1000)]);
       return r.rows[0] ? rowToTrade(r.rows[0]) : null;
+    },
+
+    async getSetting(actor, key) {
+      const r = await pool.query("SELECT value FROM user_settings WHERE actor = $1 AND key = $2", [actor, key]);
+      return r.rows[0]?.value ?? null;
+    },
+
+    async saveSetting(actor, key, value) {
+      await pool.query(
+        "INSERT INTO user_settings (actor, key, value, updated_at) VALUES ($1, $2, $3, now()) ON CONFLICT (actor, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+        [actor, key, JSON.stringify(value)],
+      );
+    },
+
+    async getCache(key) {
+      const r = await pool.query("SELECT value, fetched_at FROM source_cache WHERE key = $1", [key]);
+      return r.rows[0] ? { value: String(r.rows[0].value), fetchedAt: epoch(r.rows[0].fetched_at)! } : null;
+    },
+
+    async saveCache(key, value, fetchedAt) {
+      await pool.query(
+        "INSERT INTO source_cache (key, value, fetched_at) VALUES ($1, $2, $3) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, fetched_at = EXCLUDED.fetched_at",
+        [key, value, new Date(fetchedAt * 1000)],
+      );
+    },
+
+    async listManualEvents(actor) {
+      const r = await pool.query("SELECT * FROM manual_events WHERE actor = $1 ORDER BY event_time", [actor]);
+      return r.rows.map(rowToEvent);
+    },
+
+    async addManualEvent(e) {
+      const r = await pool.query(
+        "INSERT INTO manual_events (actor, title, currency, impact, event_time, previous, forecast, actual, source_url, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *",
+        [e.actor, e.title, e.currency, e.impact, new Date(e.time * 1000), e.previous, e.forecast, e.actual, e.sourceUrl, e.note],
+      );
+      return rowToEvent(r.rows[0]);
+    },
+
+    async updateManualEvent(actor, id, patch) {
+      const cols = (["previous", "forecast", "actual", "note"] as const).filter((k) => patch[k] !== undefined);
+      if (!cols.length) {
+        const r = await pool.query("SELECT * FROM manual_events WHERE actor = $1 AND id = $2", [actor, id]);
+        return r.rows[0] ? rowToEvent(r.rows[0]) : null;
+      }
+      const sets = cols.map((c, i) => `${c} = $${i + 3}`).join(", ");
+      const r = await pool.query(`UPDATE manual_events SET ${sets} WHERE actor = $1 AND id = $2 RETURNING *`, [actor, id, ...cols.map((c) => patch[c])]);
+      return r.rows[0] ? rowToEvent(r.rows[0]) : null;
+    },
+
+    async deleteManualEvent(actor, id) {
+      const r = await pool.query("DELETE FROM manual_events WHERE actor = $1 AND id = $2", [actor, id]);
+      return (r.rowCount ?? 0) > 0;
+    },
+
+    async addNotification(n) {
+      const r = await pool.query(
+        `INSERT INTO notifications (actor, dedupe_key, kind, severity, title, body, symbol, data, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (actor, dedupe_key) DO NOTHING RETURNING *`,
+        [n.actor, n.dedupeKey, n.kind, n.severity, n.title, n.body, n.symbol, JSON.stringify(n.data), new Date(n.createdAt * 1000)],
+      );
+      return r.rows[0] ? rowToNotification(r.rows[0]) : null;
+    },
+
+    async listNotifications(actor, limit) {
+      const r = await pool.query("SELECT * FROM notifications WHERE actor = $1 ORDER BY created_at DESC, id DESC LIMIT $2", [actor, limit]);
+      return r.rows.map(rowToNotification);
+    },
+
+    async unreadNotifications(actor) {
+      const r = await pool.query("SELECT count(*)::int AS n FROM notifications WHERE actor = $1 AND read_at IS NULL", [actor]);
+      return Number(r.rows[0]?.n ?? 0);
+    },
+
+    async markNotificationsRead(actor, ids, at) {
+      if (ids === "all") await pool.query("UPDATE notifications SET read_at = $2 WHERE actor = $1 AND read_at IS NULL", [actor, new Date(at * 1000)]);
+      else if (ids.length) await pool.query("UPDATE notifications SET read_at = $2 WHERE actor = $1 AND read_at IS NULL AND id = ANY($3::bigint[])", [actor, new Date(at * 1000), ids]);
     },
 
     close: () => pool.end(),

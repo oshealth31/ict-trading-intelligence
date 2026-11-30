@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { DEFAULT_FOREX_WINDOWS } from "@ict/core";
 import { Badge, Card, PageHeader, Table, Td } from "@/components/ui";
 import { useDataMode } from "@/lib/data-mode";
+import { AlertSettingsCard } from "@/components/alert-settings";
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-center justify-between gap-4 border-b border-line py-2.5 text-[13px] last:border-0">
@@ -30,10 +31,11 @@ export default function SettingsPage() {
           <Row label="Deriv public market data">{feed ? <Badge tone={feed.state === "connected" ? "bull" : feed.state === "unavailable" ? "bear" : "gold"}>{feed.state}</Badge> : "—"}</Row>
           {feed?.lastError && <Row label="Last feed error"><span className="text-xs text-muted">{feed.lastError}</span></Row>}
           <Row label="Storage">{health ? (health.storage === "postgres" ? "PostgreSQL" : "In memory (not persisted)") : "—"}</Row>
-          <Row label="Claude API (AI analyst)">Stage 6 · key required</Row>
-          <Row label="Economic calendar">Stage 8 · provider to choose</Row>
-          <Row label="Key storage">Encrypted server-side, never in the browser</Row>
+          <Row label="Claude API (AI analyst)">Optional · set ANTHROPIC_API_KEY</Row>
+          <Row label="Economic calendar">Free official sources: Fed, ECB, BoE, BoJ, BLS, BEA</Row>
+          <Row label="Key storage">Server environment variables, never in the browser</Row>
         </Card>
+        <AlertSettingsCard />
         <Card title="Forex session & kill-zone windows" className="lg:col-span-2" padded={false}>
           <Table head={["Window", "Type", "Defined in", "Start", "End"]}>
             {DEFAULT_FOREX_WINDOWS.map((w) => (

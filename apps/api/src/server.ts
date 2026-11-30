@@ -4,6 +4,7 @@ import { buildApp } from "./app";
 import { authConfigFromEnv } from "./auth";
 import { createPgStore } from "./db";
 import { createMemoryStore } from "./memory-store";
+import { emailChannel, telegramChannel } from "./alerts/channels";
 
 const env = process.env;
 const port = Number(env.PORT ?? env.API_PORT ?? 4000);
@@ -39,6 +40,9 @@ const app = buildApp({
   storeKind: env.DATABASE_URL ? "postgres" : "memory",
   secureCookies: env.NODE_ENV === "production",
   llm,
+  channels: [telegramChannel(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID), emailChannel],
+  startWatcher: env.ALERTS_WATCHER !== "off",
+  alertsIntervalMs: Number(env.ALERTS_INTERVAL_SECONDS ?? 120) * 1000,
 });
 
 app

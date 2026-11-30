@@ -1,6 +1,7 @@
 "use client";
 
 import clsx from "clsx";
+import { NotificationBell } from "./notification-bell";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -205,6 +206,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <MarketSwitcher />
             </div>
             <FeedStatus />
+            <NotificationBell />
             <UserMenu />
           </header>
           <DemoBanner />

@@ -8,6 +8,9 @@ import { FakeLlm } from "@ict/ai-analyst";
 import type { AuthConfig } from "./auth";
 
 const PASSWORD = "correct horse battery staple";
+const offline = (async () => {
+  throw new Error("offline");
+}) as unknown as typeof fetch;
 
 describe("API with a mock Deriv feed", () => {
   let server: MockDeriv;
@@ -21,7 +24,8 @@ describe("API with a mock Deriv feed", () => {
     server = await startMockDeriv();
     provider = new DerivClient({ url: server.url, backoffBaseMs: 5, backoffMaxMs: 10, unavailableAfter: 2, requestTimeoutMs: 1000, now: () => 1_800_000_030_000 });
     auth = { adminEmail: "admin@example.com", adminPasswordHash: await hash(PASSWORD, { algorithm: 2 }), sessionSecret: "x".repeat(40) };
-    app = buildApp({ provider, store, auth, storeKind: "memory", seriesCacheMs: 0 });
+    // The official calendar files are unreachable in tests: the snapshot is used.
+    app = buildApp({ provider, store, auth, storeKind: "memory", seriesCacheMs: 0, fetch: offline });
   });
   afterAll(async () => {
     provider.close();
@@ -267,7 +271,7 @@ describe("AI analyst endpoint with a model", () => {
     const saved: unknown[] = [];
     store.saveAiMessage = async (m) => void saved.push(m);
     const llm = new FakeLlm(() => ({ answer: "Buy now at 123.45678, it is guaranteed.", citedFacts: ["instrument"], recommendModelId: "sweep-mss" }));
-    const app = buildApp({ provider, store, auth, storeKind: "memory", llm, seriesCacheMs: 0 });
+    const app = buildApp({ provider, store, auth, storeKind: "memory", llm, seriesCacheMs: 0, fetch: offline });
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { email: "a@example.com", password: PASSWORD } });
     const cookie = String(login.headers["set-cookie"]).split(";")[0]!;
     const r = await app.inject({ method: "POST", url: "/ai/ask", headers: { cookie }, payload: { symbol: "R_75", question: "Should I buy?" } });

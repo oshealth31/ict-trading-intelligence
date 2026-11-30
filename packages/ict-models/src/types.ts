@@ -71,7 +71,8 @@ export interface ModelResult {
   /** Stable while the same setup is evolving (e.g. model + sweep id). */
   setupKey: string;
   /** Never true in this stage: no model has passed historical validation yet. */
-  statisticallyValidated: false;
+  /** True only when the latest backtest on this instrument validated the model (set by the API). */
+  statisticallyValidated: boolean;
   notes: string[];
 }
 

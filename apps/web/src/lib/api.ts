@@ -6,6 +6,67 @@ import type { ModelResult } from "@ict/ict-models";
 import type { AnalystAnswer, ScreenshotReading } from "@ict/ai-analyst";
 import type { RiskEvaluation, RiskProfile, RiskSummary, SizeResult } from "@ict/risk";
 import type { BlackoutRules, CalendarEvent, Impact, NewsWindow } from "@ict/calendar";
+import type { BacktestReport, SimTrade, Stats } from "@ict/backtest";
+
+export type Verdict = "validated" | "inconclusive" | "negative" | "insufficient";
+
+export interface BacktestRun {
+  id: string;
+  apiSymbol: string;
+  market: "forex" | "deriv";
+  params: { models: string[]; bars: number; costPrice: number; costLabel: string };
+  status: "queued" | "loading" | "running" | "done" | "failed";
+  progress: number;
+  error: string | null;
+  periodFrom: number | null;
+  periodTo: number | null;
+  report: BacktestReport | null;
+  trades: SimTrade[] | null;
+  notes: string[];
+  createdAt: number;
+  finishedAt: number | null;
+  queuePosition?: number;
+}
+
+export interface JournalEntry {
+  planFollowed: boolean | null;
+  emotionBefore: string | null;
+  emotionAfter: string | null;
+  mistakes: string[];
+  lessons: string;
+  rating: number | null;
+  tags: string[];
+  notes: string;
+}
+
+export interface JournalTrade extends TradeRow {
+  market: "forex" | "deriv";
+  modelId: string | null;
+  notes: string;
+  journal: JournalEntry;
+  screenshots: Array<{ id: string; mediaType: string; bytes: number; caption: string; createdAt: number }>;
+}
+
+export interface JournalResponse {
+  trades: JournalTrade[];
+  stats: {
+    overall: Stats;
+    closedTrades: number;
+    openTrades: number;
+    byModel: Array<{ key: string; stats: Stats }>;
+    bySession: Array<{ key: string; stats: Stats }>;
+    byWeekday: Array<{ key: string; stats: Stats }>;
+    byPlan: Array<{ key: string; stats: Stats }>;
+    byMistake: Array<{ key: string; stats: Stats }>;
+    byEmotion: Array<{ key: string; stats: Stats }>;
+    planFollowedRate: number | null;
+    journaled: number;
+  };
+  emotions: string[];
+  mistakes: string[];
+  timezone: string;
+  accountCurrency: string;
+}
 
 export interface CalendarSource {
   key: string;
@@ -131,7 +192,7 @@ export const api = {
   analysis: (symbol: string, tf: string, count = 300) =>
     get<{ series: CandlesResponse; analysis: Analysis; market: string; notes: string[] }>(`/analysis?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),
   mtf: (symbol: string) => get<{ mtf: MultiTimeframe; missing: Array<{ timeframe: string }>; stale: boolean }>(`/analysis/mtf?symbol=${encodeURIComponent(symbol)}`),
-  setups: (symbol: string) => get<{ results: Array<ModelResult & { derivStatus?: string }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> }>(`/setups?symbol=${encodeURIComponent(symbol)}`),
+  setups: (symbol: string) => get<{ results: Array<ModelResult & { derivStatus?: string; validation?: { verdict: Verdict; reason: string; trades: number; runId: string | null; updatedAt: number } | null }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> }>(`/setups?symbol=${encodeURIComponent(symbol)}`),
   ticks: (symbol: string, count = 500) => get<{ ticks: Tick[] }>(`/ticks?symbol=${encodeURIComponent(symbol)}&count=${count}`),
   aiStatus: () => get<{ configured: boolean; model: string | null }>("/ai/status"),
   aiAsk: (symbol: string, question: string, history: Array<{ role: "user" | "assistant"; text: string }>) => post<AnalystAnswer & { asOf: number | null; stale: boolean; provenance: string }>("/ai/ask", { symbol, question, history }),
@@ -147,6 +208,14 @@ export const api = {
   addEvent: (e: { title: string; currency: string; impact: Impact; time: number; previous?: string; forecast?: string; actual?: string; sourceUrl?: string; note?: string }) => post<{ id: string }>("/calendar/events", e),
   updateEvent: (id: string, patch: { previous?: string; forecast?: string; actual?: string; note?: string }) => send<{ id: string }>("PATCH", `/calendar/events/${id}`, patch),
   deleteEvent: (id: string) => send<{ ok: boolean }>("DELETE", `/calendar/events/${id}`, {}),
+  startBacktest: (b: { symbol: string; models: string[]; bars: number; costPips?: number; costPoints?: number }) => post<BacktestRun>("/backtests", b),
+  backtests: () => get<{ runs: BacktestRun[] }>("/backtests"),
+  backtest: (id: string) => get<BacktestRun>(`/backtests/${id}`),
+  deleteBacktest: (id: string) => send<{ ok: boolean }>("DELETE", `/backtests/${id}`, {}),
+  journal: (from: number, to: number) => get<JournalResponse>(`/journal?from=${from}&to=${to}`),
+  saveJournal: (id: string, patch: Partial<JournalEntry>) => send<JournalTrade>("PATCH", `/journal/${id}`, patch),
+  addScreenshot: (id: string, imageBase64: string, mediaType: string, caption = "") => post<{ id: string }>(`/journal/${id}/screenshots`, { imageBase64, mediaType, caption }),
+  deleteScreenshot: (id: string) => send<{ ok: boolean }>("DELETE", `/journal/screenshots/${id}`, {}),
   notifications: (limit = 30) => get<{ items: NotificationRow[]; unread: number }>(`/notifications?limit=${limit}`),
   markRead: (ids: string[] | "all") => post<{ unread: number }>("/notifications/read", { ids }),
   alertSettings: () => get<AlertSettingsResponse>("/alerts/settings"),

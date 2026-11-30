@@ -33,7 +33,117 @@ export interface Store {
   listNotifications(actor: string, limit: number): Promise<StoredNotification[]>;
   unreadNotifications(actor: string): Promise<number>;
   markNotificationsRead(actor: string, ids: string[] | "all", at: number): Promise<void>;
+  listJournal(actor: string, since: number, until: number): Promise<JournalTrade[]>;
+  updateJournal(actor: string, tradeId: string, patch: Partial<JournalEntry>): Promise<JournalTrade | null>;
+  /** Returns null when the trade does not exist for this user. */
+  addScreenshot(actor: string, tradeId: string, mediaType: string, data: Buffer, caption: string): Promise<ScreenshotMeta | null>;
+  getScreenshot(actor: string, id: string): Promise<{ mediaType: string; data: Buffer } | null>;
+  deleteScreenshot(actor: string, id: string): Promise<boolean>;
+  createBacktest(r: { actor: string; apiSymbol: string; market: "forex" | "deriv"; params: Record<string, unknown> }): Promise<BacktestRun>;
+  updateBacktest(id: string, patch: Partial<Pick<BacktestRun, "status" | "progress" | "error" | "periodFrom" | "periodTo" | "report" | "trades" | "notes" | "finishedAt">>): Promise<void>;
+  getBacktest(actor: string, id: string): Promise<BacktestRun | null>;
+  /** Newest first, without trade lists. */
+  listBacktests(actor: string, limit: number): Promise<BacktestRun[]>;
+  deleteBacktest(actor: string, id: string): Promise<boolean>;
+  saveValidation(v: ModelValidation): Promise<void>;
+  listValidations(actor: string, apiSymbol?: string): Promise<ModelValidation[]>;
   close(): Promise<void>;
+}
+
+export interface JournalEntry {
+  planFollowed: boolean | null;
+  emotionBefore: string | null;
+  emotionAfter: string | null;
+  mistakes: string[];
+  lessons: string;
+  rating: number | null;
+  tags: string[];
+  notes: string;
+}
+
+export interface ScreenshotMeta {
+  id: string;
+  tradeId: string;
+  mediaType: string;
+  bytes: number;
+  caption: string;
+  createdAt: number;
+}
+
+export interface JournalTrade extends StoredTrade {
+  journal: JournalEntry;
+  screenshots: ScreenshotMeta[];
+}
+
+export type BacktestStatus = "queued" | "loading" | "running" | "done" | "failed";
+
+export interface BacktestRun {
+  id: string;
+  actor: string;
+  apiSymbol: string;
+  market: "forex" | "deriv";
+  params: Record<string, unknown>;
+  status: BacktestStatus;
+  progress: number;
+  error: string | null;
+  periodFrom: number | null;
+  periodTo: number | null;
+  report: unknown | null;
+  trades: unknown[] | null;
+  notes: string[];
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+export interface ModelValidation {
+  actor: string;
+  apiSymbol: string;
+  modelId: string;
+  verdict: "validated" | "inconclusive" | "negative" | "insufficient";
+  detail: Record<string, unknown>;
+  runId: string | null;
+  updatedAt: number;
+}
+
+function rowToJournal(r: Record<string, unknown>, shots: ScreenshotMeta[]): JournalTrade {
+  return {
+    ...rowToTrade(r),
+    journal: {
+      planFollowed: (r.plan_followed as boolean | null) ?? null,
+      emotionBefore: (r.emotion_before as string | null) ?? null,
+      emotionAfter: (r.emotion_after as string | null) ?? null,
+      mistakes: (r.mistakes as string[]) ?? [],
+      lessons: String(r.lessons ?? ""),
+      rating: r.rating === null || r.rating === undefined ? null : Number(r.rating),
+      tags: (r.tags as string[]) ?? [],
+      notes: String(r.notes ?? ""),
+    },
+    screenshots: shots.filter((x) => x.tradeId === String(r.id)),
+  };
+}
+
+function rowToShot(r: Record<string, unknown>): ScreenshotMeta {
+  return { id: String(r.id), tradeId: String(r.trade_id), mediaType: String(r.media_type), bytes: Number(r.bytes), caption: String(r.caption ?? ""), createdAt: epoch(r.created_at)! };
+}
+
+function rowToRun(r: Record<string, unknown>): BacktestRun {
+  return {
+    id: String(r.id),
+    actor: String(r.actor),
+    apiSymbol: String(r.api_symbol),
+    market: r.market as "forex" | "deriv",
+    params: (r.params as Record<string, unknown>) ?? {},
+    status: r.status as BacktestStatus,
+    progress: Number(r.progress ?? 0),
+    error: (r.error as string | null) ?? null,
+    periodFrom: epoch(r.period_from),
+    periodTo: epoch(r.period_to),
+    report: r.report ?? null,
+    trades: (r.trades as unknown[] | null) ?? null,
+    notes: (r.notes as string[]) ?? [],
+    createdAt: epoch(r.created_at)!,
+    finishedAt: epoch(r.finished_at),
+  };
 }
 
 export interface ManualEvent {
@@ -384,6 +494,100 @@ export function createPgStore(connectionString: string): Store {
     async markNotificationsRead(actor, ids, at) {
       if (ids === "all") await pool.query("UPDATE notifications SET read_at = $2 WHERE actor = $1 AND read_at IS NULL", [actor, new Date(at * 1000)]);
       else if (ids.length) await pool.query("UPDATE notifications SET read_at = $2 WHERE actor = $1 AND read_at IS NULL AND id = ANY($3::bigint[])", [actor, new Date(at * 1000), ids]);
+    },
+
+    async listJournal(actor, since, until) {
+      const r = await pool.query("SELECT * FROM trades WHERE actor = $1 AND opened_at >= $2 AND opened_at <= $3 ORDER BY opened_at DESC", [actor, new Date(since * 1000), new Date(until * 1000)]);
+      if (!r.rows.length) return [];
+      const shots = await pool.query("SELECT id, trade_id, media_type, bytes, caption, created_at FROM trade_screenshots WHERE actor = $1 AND trade_id = ANY($2::bigint[]) ORDER BY id", [actor, r.rows.map((x) => x.id)]);
+      const metas = shots.rows.map(rowToShot);
+      return r.rows.map((row) => rowToJournal(row, metas));
+    },
+
+    async updateJournal(actor, tradeId, patch) {
+      const map: Record<keyof JournalEntry, string> = { planFollowed: "plan_followed", emotionBefore: "emotion_before", emotionAfter: "emotion_after", mistakes: "mistakes", lessons: "lessons", rating: "rating", tags: "tags", notes: "notes" };
+      const keys = (Object.keys(map) as Array<keyof JournalEntry>).filter((k) => patch[k] !== undefined);
+      const vals = keys.map((k) => (k === "mistakes" || k === "tags" ? JSON.stringify(patch[k]) : patch[k]));
+      const sets = keys.map((k, i) => `${map[k]} = $${i + 3}`).join(", ");
+      const r = keys.length
+        ? await pool.query(`UPDATE trades SET ${sets} WHERE actor = $1 AND id = $2 RETURNING *`, [actor, tradeId, ...vals])
+        : await pool.query("SELECT * FROM trades WHERE actor = $1 AND id = $2", [actor, tradeId]);
+      if (!r.rows[0]) return null;
+      const shots = await pool.query("SELECT id, trade_id, media_type, bytes, caption, created_at FROM trade_screenshots WHERE actor = $1 AND trade_id = $2 ORDER BY id", [actor, tradeId]);
+      return rowToJournal(r.rows[0], shots.rows.map(rowToShot));
+    },
+
+    async addScreenshot(actor, tradeId, mediaType, data, caption) {
+      const own = await pool.query("SELECT 1 FROM trades WHERE actor = $1 AND id = $2", [actor, tradeId]);
+      if (!own.rows.length) return null;
+      const r = await pool.query(
+        "INSERT INTO trade_screenshots (actor, trade_id, media_type, data, bytes, caption) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id, trade_id, media_type, bytes, caption, created_at",
+        [actor, tradeId, mediaType, data, data.length, caption],
+      );
+      return rowToShot(r.rows[0]);
+    },
+
+    async getScreenshot(actor, id) {
+      const r = await pool.query("SELECT media_type, data FROM trade_screenshots WHERE actor = $1 AND id = $2", [actor, id]);
+      return r.rows[0] ? { mediaType: String(r.rows[0].media_type), data: r.rows[0].data as Buffer } : null;
+    },
+
+    async deleteScreenshot(actor, id) {
+      const r = await pool.query("DELETE FROM trade_screenshots WHERE actor = $1 AND id = $2", [actor, id]);
+      return (r.rowCount ?? 0) > 0;
+    },
+
+    async createBacktest(b) {
+      const r = await pool.query("INSERT INTO backtest_runs (actor, api_symbol, market, params, status) VALUES ($1,$2,$3,$4,'queued') RETURNING *", [b.actor, b.apiSymbol, b.market, JSON.stringify(b.params)]);
+      return rowToRun(r.rows[0]);
+    },
+
+    async updateBacktest(id, patch) {
+      const map: Record<string, [string, (v: unknown) => unknown]> = {
+        status: ["status", (v) => v],
+        progress: ["progress", (v) => v],
+        error: ["error", (v) => v],
+        periodFrom: ["period_from", (v) => (v === null ? null : new Date((v as number) * 1000))],
+        periodTo: ["period_to", (v) => (v === null ? null : new Date((v as number) * 1000))],
+        report: ["report", (v) => JSON.stringify(v)],
+        trades: ["trades", (v) => JSON.stringify(v)],
+        notes: ["notes", (v) => JSON.stringify(v)],
+        finishedAt: ["finished_at", (v) => (v === null ? null : new Date((v as number) * 1000))],
+      };
+      const keys = Object.keys(patch).filter((k) => map[k] && (patch as Record<string, unknown>)[k] !== undefined);
+      if (!keys.length) return;
+      const sets = keys.map((k, i) => `${map[k]![0]} = $${i + 2}`).join(", ");
+      await pool.query(`UPDATE backtest_runs SET ${sets} WHERE id = $1`, [id, ...keys.map((k) => map[k]![1]((patch as Record<string, unknown>)[k]))]);
+    },
+
+    async getBacktest(actor, id) {
+      const r = await pool.query("SELECT * FROM backtest_runs WHERE actor = $1 AND id = $2", [actor, id]);
+      return r.rows[0] ? rowToRun(r.rows[0]) : null;
+    },
+
+    async listBacktests(actor, limit) {
+      const r = await pool.query("SELECT id, actor, api_symbol, market, params, status, progress, error, period_from, period_to, report, notes, created_at, finished_at FROM backtest_runs WHERE actor = $1 ORDER BY created_at DESC, id DESC LIMIT $2", [actor, limit]);
+      return r.rows.map((row) => ({ ...rowToRun(row), trades: null }));
+    },
+
+    async deleteBacktest(actor, id) {
+      const r = await pool.query("DELETE FROM backtest_runs WHERE actor = $1 AND id = $2", [actor, id]);
+      return (r.rowCount ?? 0) > 0;
+    },
+
+    async saveValidation(v) {
+      await pool.query(
+        `INSERT INTO model_validations (actor, api_symbol, model_id, verdict, detail, run_id, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (actor, api_symbol, model_id) DO UPDATE SET verdict = EXCLUDED.verdict, detail = EXCLUDED.detail, run_id = EXCLUDED.run_id, updated_at = EXCLUDED.updated_at`,
+        [v.actor, v.apiSymbol, v.modelId, v.verdict, JSON.stringify(v.detail), v.runId, new Date(v.updatedAt * 1000)],
+      );
+    },
+
+    async listValidations(actor, apiSymbol) {
+      const r = apiSymbol
+        ? await pool.query("SELECT * FROM model_validations WHERE actor = $1 AND api_symbol = $2", [actor, apiSymbol])
+        : await pool.query("SELECT * FROM model_validations WHERE actor = $1 ORDER BY api_symbol, model_id", [actor]);
+      return r.rows.map((row) => ({ actor: String(row.actor), apiSymbol: String(row.api_symbol), modelId: String(row.model_id), verdict: row.verdict, detail: row.detail ?? {}, runId: row.run_id === null ? null : String(row.run_id), updatedAt: epoch(row.updated_at)! }));
     },
 
     close: () => pool.end(),

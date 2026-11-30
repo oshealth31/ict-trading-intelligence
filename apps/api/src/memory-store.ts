@@ -1,5 +1,5 @@
 import type { Candle, DiscoveredInstrument, SeriesKind } from "@ict/market-data";
-import type { AiMessage, ManualEvent, Store, StoredNotification, StoredTrade } from "./db";
+import type { AiMessage, BacktestRun, JournalEntry, JournalTrade, ManualEvent, ModelValidation, ScreenshotMeta, Store, StoredNotification, StoredTrade } from "./db";
 
 /**
  * In-memory Store with the same rules as the Postgres store (complete bars
@@ -20,6 +20,18 @@ export function createMemoryStore(): Store {
   let eventId = 0;
   const notes: Array<StoredNotification & { dedupeKey: string }> = [];
   let noteId = 0;
+  const journal = new Map<string, JournalEntry>();
+  const shots: Array<ScreenshotMeta & { actor: string; data: Buffer }> = [];
+  let shotId = 0;
+  const runs: BacktestRun[] = [];
+  let runId = 0;
+  const validations = new Map<string, ModelValidation>();
+  const emptyJournal = (notes: string): JournalEntry => ({ planFollowed: null, emotionBefore: null, emotionAfter: null, mistakes: [], lessons: "", rating: null, tags: [], notes });
+  const withJournal = (t: StoredTrade): JournalTrade => ({
+    ...t,
+    journal: { ...(journal.get(t.id) ?? emptyJournal(t.notes)), notes: journal.get(t.id)?.notes ?? t.notes },
+    screenshots: shots.filter((x) => x.tradeId === t.id).map(({ actor: _a, data: _d, ...m }) => m),
+  });
 
   return {
     async migrate() {
@@ -130,6 +142,64 @@ export function createMemoryStore(): Store {
     },
     async markNotificationsRead(actor, ids, at) {
       for (const x of notes) if (x.actor === actor && x.readAt === null && (ids === "all" || ids.includes(x.id))) x.readAt = at;
+    },
+    async listJournal(actor, since, until) {
+      return trades.filter((t) => t.actor === actor && t.openedAt >= since && t.openedAt <= until).sort((a, b) => b.openedAt - a.openedAt).map(withJournal);
+    },
+    async updateJournal(actor, tradeId, patch) {
+      const t = trades.find((x) => x.actor === actor && x.id === tradeId);
+      if (!t) return null;
+      const cur = journal.get(tradeId) ?? emptyJournal(t.notes);
+      const next = { ...cur, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as JournalEntry;
+      journal.set(tradeId, next);
+      if (patch.notes !== undefined) t.notes = patch.notes;
+      return withJournal(t);
+    },
+    async addScreenshot(actor, tradeId, mediaType, data, caption) {
+      if (!trades.some((x) => x.actor === actor && x.id === tradeId)) return null;
+      const row = { id: String(++shotId), tradeId, mediaType, bytes: data.length, caption, createdAt: Math.floor(Date.now() / 1000), actor, data };
+      shots.push(row);
+      const { actor: _a, data: _d, ...meta } = row;
+      return meta;
+    },
+    async getScreenshot(actor, id) {
+      const x = shots.find((s) => s.actor === actor && s.id === id);
+      return x ? { mediaType: x.mediaType, data: x.data } : null;
+    },
+    async deleteScreenshot(actor, id) {
+      const i = shots.findIndex((s) => s.actor === actor && s.id === id);
+      if (i < 0) return false;
+      shots.splice(i, 1);
+      return true;
+    },
+    async createBacktest(b) {
+      const r: BacktestRun = { id: String(++runId), actor: b.actor, apiSymbol: b.apiSymbol, market: b.market, params: structuredClone(b.params), status: "queued", progress: 0, error: null, periodFrom: null, periodTo: null, report: null, trades: null, notes: [], createdAt: Math.floor(Date.now() / 1000), finishedAt: null };
+      runs.push(r);
+      return structuredClone(r);
+    },
+    async updateBacktest(id, patch) {
+      const r = runs.find((x) => x.id === id);
+      if (r) Object.assign(r, structuredClone(Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))));
+    },
+    async getBacktest(actor, id) {
+      const r = runs.find((x) => x.actor === actor && x.id === id);
+      return r ? structuredClone(r) : null;
+    },
+    async listBacktests(actor, limit) {
+      return runs.filter((x) => x.actor === actor).sort((a, b) => Number(b.id) - Number(a.id)).slice(0, limit).map((r) => ({ ...structuredClone(r), trades: null }));
+    },
+    async deleteBacktest(actor, id) {
+      const i = runs.findIndex((x) => x.actor === actor && x.id === id);
+      if (i < 0) return false;
+      runs.splice(i, 1);
+      for (const [k, v] of validations) if (v.runId === id) validations.delete(k);
+      return true;
+    },
+    async saveValidation(v) {
+      validations.set(`${v.actor}|${v.apiSymbol}|${v.modelId}`, structuredClone(v));
+    },
+    async listValidations(actor, apiSymbol) {
+      return [...validations.values()].filter((v) => v.actor === actor && (!apiSymbol || v.apiSymbol === apiSymbol)).map((v) => structuredClone(v));
     },
     async close() {},
   };

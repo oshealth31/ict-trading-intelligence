@@ -11,8 +11,15 @@ export interface WindowState {
   nextStart: number;
 }
 
+const DATE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
 function datePartsInZone(t: number, zone: string): [number, number, number] {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" })
+  let f = DATE_FORMATTERS.get(zone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+    DATE_FORMATTERS.set(zone, f);
+  }
+  return f
     .format(new Date(t * 1000))
     .split("-")
     .map(Number) as [number, number, number];

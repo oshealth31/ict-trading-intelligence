@@ -52,7 +52,7 @@ export async function startMockDeriv(port = 0, opts: { endEpoch?: () => number }
       if (req.ticks_history && req.style === "candles") {
         const g = Number(req.granularity ?? 60);
         const count = Number(req.count ?? 10);
-        const e0 = endEpoch();
+        const e0 = req.end && req.end !== "latest" ? Number(req.end) : endEpoch();
         const end = e0 - (e0 % g);
         const candles = Array.from({ length: count }, (_, i) => {
           const epoch = end - (count - 1 - i) * g;

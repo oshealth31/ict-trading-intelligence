@@ -100,4 +100,32 @@ describe.skipIf(!url)("Postgres store", () => {
     await store.markNotificationsRead("a@x", "all", 1_800_000_300);
     expect(await store.unreadNotifications("a@x")).toBe(0);
   });
+
+  it("stores journal fields and screenshots on trades", async () => {
+    const t = await store.addTrade({ actor: "j@x", apiSymbol: "frxEURUSD", symbol: "EUR/USD", market: "forex", direction: "long", lots: 1, entry: 1.1, stop: 1.09, target: null, riskAmount: 100, modelId: null, notes: "", openedAt: 1_800_000_000 });
+    const j = await store.updateJournal("j@x", t.id, { planFollowed: true, mistakes: ["Chased price"], rating: 4, lessons: "ok", notes: "n" });
+    expect(j!.journal).toMatchObject({ planFollowed: true, mistakes: ["Chased price"], rating: 4, lessons: "ok", notes: "n" });
+    expect(await store.updateJournal("other", t.id, { rating: 1 })).toBeNull();
+    const shot = await store.addScreenshot("j@x", t.id, "image/png", Buffer.from([1, 2, 3]), "c");
+    expect(shot).toMatchObject({ bytes: 3, caption: "c" });
+    expect(await store.addScreenshot("other", t.id, "image/png", Buffer.from([1]), "")).toBeNull();
+    expect((await store.getScreenshot("j@x", shot!.id))!.data).toEqual(Buffer.from([1, 2, 3]));
+    const list = await store.listJournal("j@x", 0, 1_900_000_000);
+    expect(list[0]!.screenshots).toHaveLength(1);
+    expect(await store.deleteScreenshot("j@x", shot!.id)).toBe(true);
+  });
+
+  it("stores backtest runs and validations, removing validations with their run", async () => {
+    const r = await store.createBacktest({ actor: "b@x", apiSymbol: "R_75", market: "deriv", params: { bars: 500 } });
+    expect(r.status).toBe("queued");
+    await store.updateBacktest(r.id, { status: "done", progress: 1, periodFrom: 1_800_000_000, periodTo: 1_800_100_000, report: { overall: { trades: 3 } }, trades: [{ id: "t" }], notes: ["n"], finishedAt: 1_800_100_100 });
+    const got = await store.getBacktest("b@x", r.id);
+    expect(got).toMatchObject({ status: "done", progress: 1, periodFrom: 1_800_000_000, report: { overall: { trades: 3 } }, trades: [{ id: "t" }], notes: ["n"] });
+    expect((await store.listBacktests("b@x", 10))[0]!.trades).toBeNull();
+    await store.saveValidation({ actor: "b@x", apiSymbol: "R_75", modelId: "ote", verdict: "insufficient", detail: { trades: 3 }, runId: r.id, updatedAt: 1_800_100_100 });
+    await store.saveValidation({ actor: "b@x", apiSymbol: "R_75", modelId: "ote", verdict: "negative", detail: { trades: 40 }, runId: r.id, updatedAt: 1_800_100_200 });
+    expect((await store.listValidations("b@x", "R_75")).map((v) => v.verdict)).toEqual(["negative"]);
+    expect(await store.deleteBacktest("b@x", r.id)).toBe(true);
+    expect(await store.listValidations("b@x")).toHaveLength(0);
+  });
 });

@@ -28,17 +28,24 @@ export const DEFAULT_FOREX_WINDOWS: readonly SessionWindow[] = [
   { id: "sb-pm", label: "Silver Bullet (PM)", kind: "macro", zone: "America/New_York", start: "14:00", end: "15:00" },
 ];
 
+// Creating Intl formatters is expensive; one per zone is reused (backtests call this a lot).
+const ZONE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
 function zoneParts(instant: Date, zone: string) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  let fmt = ZONE_FORMATTERS.get(zone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    ZONE_FORMATTERS.set(zone, fmt);
+  }
   const parts = Object.fromEntries(fmt.formatToParts(instant).map((p) => [p.type, p.value]));
   return {
     year: Number(parts.year),

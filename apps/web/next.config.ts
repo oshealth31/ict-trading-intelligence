@@ -4,7 +4,7 @@ const rawApi = process.env.API_URL ?? "http://localhost:4000";
 const API_URL = (/^https?:\/\//.test(rawApi) ? rawApi : `http://${rawApi}`).replace(/\/$/, "");
 
 const config: NextConfig = {
-  transpilePackages: ["@ict/core", "@ict/demo-data", "@ict/market-data", "@ict/ict-engine", "@ict/ict-models", "@ict/ai-analyst", "@ict/risk", "@ict/calendar"],
+  transpilePackages: ["@ict/core", "@ict/demo-data", "@ict/market-data", "@ict/ict-engine", "@ict/ict-models", "@ict/ai-analyst", "@ict/risk", "@ict/calendar", "@ict/backtest"],
   poweredByHeader: false,
   // The browser talks to the API through the web origin, so the session
   // cookie stays first-party and httpOnly.

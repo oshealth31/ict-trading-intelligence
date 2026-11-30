@@ -24,7 +24,7 @@ function Field({ label, value, tone }: { label: string; value: string | null; to
   );
 }
 
-export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: ModelResult & { risk?: unknown }; instrument: string; decimals: number; demo?: boolean; derivStatus?: string }) {
+export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: ModelResult & { risk?: unknown; validation?: { verdict: string; reason: string; trades: number } | null }; instrument: string; decimals: number; demo?: boolean; derivStatus?: string }) {
   const risk = r.risk as { lots?: number; riskAmount?: number; riskPct?: number; note?: string } | undefined;
   const noTrade = r.status === "No trade";
   const [open, setOpen] = useState(!noTrade && r.status !== "Waiting for setup");
@@ -45,6 +45,17 @@ export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: M
           <ChevronDown className={clsx("h-4 w-4 text-faint transition-transform", open && "rotate-180")} />
         </span>
       </button>
+      {!demo && (
+        <div className="-mt-1 px-4 pb-2 text-[11px]" title={r.validation?.reason ?? "Run a backtest on this instrument to measure the model."}>
+          {r.statisticallyValidated ? (
+            <span className="text-bull">Validated by backtest on this instrument ({r.validation?.trades} trades) · past results only</span>
+          ) : r.validation ? (
+            <span className="text-faint">Backtest on this instrument: {r.validation.verdict === "insufficient" ? "too few trades" : r.validation.verdict === "negative" ? "no edge found" : "inconclusive"} · setup confirmed ≠ strategy validated</span>
+          ) : (
+            <span className="text-faint">Not backtested on this instrument · setup confirmed ≠ strategy validated</span>
+          )}
+        </div>
+      )}
       {noTrade && <div className="mx-4 mb-3 rounded-lg border border-line bg-navy-800 px-3 py-2 text-[13px] font-medium text-muted">{NO_TRADE_MESSAGE}</div>}
       {open && (
         <div className="space-y-4 border-t border-line px-4 py-4">
@@ -83,7 +94,7 @@ export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: M
             <span className="ml-auto flex flex-wrap items-center gap-2">
               <span>Entry {r.entryTimeframe} · confirm {r.confirmationTimeframe}</span>
               {r.confirmedAt && <span>Confirmed {fmtTime(r.confirmedAt)}</span>}
-              <Badge tone="gold">Not yet backtested</Badge>
+              <Badge tone={r.statisticallyValidated ? "bull" : "gold"}>{r.statisticallyValidated ? "Validated by backtest" : r.validation ? "Not validated" : "Not yet backtested"}</Badge>
               {demo && <Badge tone="gold">DEMO DATA</Badge>}
             </span>
           </div>

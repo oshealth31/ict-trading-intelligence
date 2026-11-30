@@ -1,7 +1,7 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
-import { MARKET_FEATURES, isMarketKind } from "@ict/core";
-import { isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
+import { FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind, pipSize } from "@ict/core";
+import { forexSymbolFromApi, isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
 import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ict/ict-engine";
 import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
@@ -13,6 +13,8 @@ import { createAlertService, validateAlertSettings } from "./alerts/service";
 import { ALERT_KINDS, ALERT_LABELS } from "./alerts/detect";
 import { inAppChannel, type AlertChannel } from "./alerts/channels";
 import { SizingError } from "@ict/risk";
+import { createBacktestService, MAX_BARS, MIN_BARS } from "./backtest-service";
+import { EMOTIONS, MISTAKES, journalStats, validateJournal } from "./journal";
 import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
 
@@ -78,6 +80,7 @@ export function buildApp(deps: AppDeps) {
     },
   });
   if (deps.startWatcher) alerts.start();
+  const backtests = createBacktestService({ store: deps.store, provider: deps.provider, now });
   app.addHook("onClose", async () => alerts.stop());
 
   app.register(cookie);
@@ -130,7 +133,7 @@ export function buildApp(deps: AppDeps) {
 
   app.get("/health", async () => ({
     status: "ok",
-    stage: 8,
+    stage: 9,
     ai: deps.llm ? "configured" : "not_configured",
     mode: "analysis-only",
     feed: deps.provider.status(),
@@ -274,7 +277,12 @@ export function buildApp(deps: AppDeps) {
       const res = m.evaluate({ market, entry, entryBars, context, mtf: r.mtf });
       return res;
     });
-    const gated = (await risk.gate(actor, results, market, symbol)).map((res) => (market === "deriv" ? { ...res, derivStatus: toDerivStatus(res.status) } : res));
+    const validations = new Map((await deps.store.listValidations(actor, symbol)).map((v) => [v.modelId, v]));
+    const gated = (await risk.gate(actor, results, market, symbol)).map((res) => {
+      const v = validations.get(res.modelId);
+      const withV = { ...res, statisticallyValidated: v?.verdict === "validated", validation: v ? { verdict: v.verdict, reason: String(v.detail.reason ?? ""), trades: Number(v.detail.trades ?? 0), runId: v.runId, updatedAt: v.updatedAt } : null };
+      return market === "deriv" ? { ...withV, derivStatus: toDerivStatus(res.status) } : withV;
+    });
     return { ok: true as const, r, m5, results: gated };
   }
 
@@ -527,6 +535,109 @@ export function buildApp(deps: AppDeps) {
   app.post("/alerts/run", async (_req, reply) => {
     const run = await alerts.tick();
     return run ?? reply.code(503).send({ error: "No user configured." });
+  });
+
+  // ---------- backtesting ----------
+
+  app.post<{ Body: Record<string, unknown> }>("/backtests", async (req, reply) => {
+    const b = req.body ?? {};
+    if (typeof b.symbol !== "string" || !SYMBOL_RE.test(b.symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const market = marketOf(b.symbol);
+    const ids = MODELS.map((m) => m.id as string);
+    const models = b.models === undefined ? ids : Array.isArray(b.models) ? [...new Set(b.models.map(String))] : [];
+    if (!models.length || models.some((m) => !ids.includes(m))) return reply.code(400).send({ error: "Choose at least one known model." });
+    const bars = b.bars === undefined ? 4000 : Number(b.bars);
+    if (!Number.isInteger(bars) || bars < MIN_BARS || bars > MAX_BARS) return reply.code(400).send({ error: `bars must be a whole number from ${MIN_BARS} to ${MAX_BARS} (5-minute bars).` });
+    let costPrice = 0;
+    let costLabel = "no cost";
+    if (market === "forex") {
+      const pips = b.costPips === undefined ? 1 : Number(b.costPips);
+      if (!Number.isFinite(pips) || pips < 0 || pips > 20) return reply.code(400).send({ error: "costPips must be between 0 and 20." });
+      const inst = FOREX_INSTRUMENTS.find((i) => i.symbol === forexSymbolFromApi(b.symbol as string));
+      if (!inst) return reply.code(400).send({ error: "Unsupported Forex instrument." });
+      costPrice = pips * pipSize(inst);
+      costLabel = `${pips} pip${pips === 1 ? "" : "s"}`;
+    } else {
+      const pts = b.costPoints === undefined ? 0 : Number(b.costPoints);
+      if (!Number.isFinite(pts) || pts < 0 || pts > 1e6) return reply.code(400).send({ error: "costPoints must be zero or more." });
+      costPrice = pts;
+      costLabel = `${pts} price points`;
+    }
+    const run = await backtests.start(req.user!.email, b.symbol, market, { models: models as never, bars, costPrice, costLabel });
+    await deps.store.audit(req.user!.email, "backtest_started", { id: run.id, symbol: b.symbol, models, bars });
+    return run;
+  });
+
+  app.get<{ Querystring: { limit?: string } }>("/backtests", async (req) => {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 20) || 20));
+    const runs = await deps.store.listBacktests(req.user!.email, limit);
+    return { runs: await Promise.all(runs.map((r) => backtests.settle(r))) };
+  });
+
+  app.get<{ Params: { id: string } }>("/backtests/:id", async (req, reply) => {
+    const r = await deps.store.getBacktest(req.user!.email, req.params.id);
+    if (!r) return reply.code(404).send({ error: "Backtest not found." });
+    const run = await backtests.settle(r);
+    return { ...run, queuePosition: backtests.position(run.id) };
+  });
+
+  app.delete<{ Params: { id: string } }>("/backtests/:id", async (req, reply) => {
+    const ok = await deps.store.deleteBacktest(req.user!.email, req.params.id);
+    return ok ? { ok } : reply.code(404).send({ error: "Backtest not found." });
+  });
+
+  app.get<{ Querystring: { symbol?: string } }>("/validations", async (req) => ({ validations: await deps.store.listValidations(req.user!.email, req.query.symbol || undefined) }));
+
+  // ---------- trading journal ----------
+
+  app.get<{ Querystring: { from?: string; to?: string } }>("/journal", async (req, reply) => {
+    const t = Math.floor(now() / 1000);
+    const from = Number(req.query.from ?? t - 90 * 86400);
+    const to = Number(req.query.to ?? t + 86400);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return reply.code(400).send({ error: "from/to must be epoch seconds." });
+    const actor = req.user!.email;
+    const [trades, profile] = await Promise.all([deps.store.listJournal(actor, from, to), risk.getProfile(actor)]);
+    const names = Object.fromEntries(MODELS.map((m) => [m.id, m.name]));
+    return { trades, stats: journalStats(trades, profile.timezone, names), emotions: EMOTIONS, mistakes: MISTAKES, timezone: profile.timezone, accountCurrency: profile.accountCurrency };
+  });
+
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>("/journal/:id", async (req, reply) => {
+    const v = validateJournal(req.body ?? {});
+    if (!v.ok) return reply.code(400).send({ error: v.error });
+    const t = await deps.store.updateJournal(req.user!.email, req.params.id, v.patch);
+    return t ?? reply.code(404).send({ error: "Trade not found." });
+  });
+
+  const MAGIC: Record<string, (b: Buffer) => boolean> = {
+    "image/png": (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+    "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+    "image/webp": (b) => b.subarray(0, 4).toString("ascii") === "RIFF" && b.subarray(8, 12).toString("ascii") === "WEBP",
+  };
+
+  app.post<{ Params: { id: string }; Body: { imageBase64?: unknown; mediaType?: unknown; caption?: unknown } }>("/journal/:id/screenshots", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
+    const { imageBase64, mediaType, caption } = req.body ?? {};
+    if (typeof mediaType !== "string" || !MAGIC[mediaType]) return reply.code(400).send({ error: "Use a PNG, JPEG or WebP image." });
+    if (typeof imageBase64 !== "string" || !imageBase64) return reply.code(400).send({ error: "imageBase64 is required." });
+    const data = Buffer.from(imageBase64, "base64");
+    if (data.length > 2 * 1024 * 1024) return reply.code(413).send({ error: "Images must be 2 MB or smaller." });
+    if (!MAGIC[mediaType]!(data)) return reply.code(400).send({ error: "The file content does not match its image type." });
+    const actor = req.user!.email;
+    const current = await deps.store.updateJournal(actor, req.params.id, {});
+    if (!current) return reply.code(404).send({ error: "Trade not found." });
+    if (current.screenshots.length >= 4) return reply.code(400).send({ error: "Up to 4 screenshots per trade." });
+    const meta = await deps.store.addScreenshot(actor, req.params.id, mediaType, data, typeof caption === "string" ? caption.slice(0, 200) : "");
+    return meta ?? reply.code(404).send({ error: "Trade not found." });
+  });
+
+  app.get<{ Params: { id: string } }>("/journal/screenshots/:id", async (req, reply) => {
+    const img = await deps.store.getScreenshot(req.user!.email, req.params.id);
+    if (!img) return reply.code(404).send({ error: "Screenshot not found." });
+    return reply.type(img.mediaType).header("cache-control", "private, max-age=3600").header("x-content-type-options", "nosniff").send(img.data);
+  });
+
+  app.delete<{ Params: { id: string } }>("/journal/screenshots/:id", async (req, reply) => {
+    const ok = await deps.store.deleteScreenshot(req.user!.email, req.params.id);
+    return ok ? { ok } : reply.code(404).send({ error: "Screenshot not found." });
   });
 
   // ---------- live stream (Server-Sent Events) ----------

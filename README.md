@@ -15,8 +15,9 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | 5 | Seven ICT trading models with status tracking | Done |
 | 6 | AI trading analyst with guardrails, screenshot reading | Done |
 | 7 | Risk management: sizing, limits, protections, trade log | Done |
-| 8 | Economic calendar (free official sources), news blackout, alerts | **Done (awaiting approval)** |
-| 9–10 | Backtesting/journal, hardening and deployment | Planned |
+| 8 | Economic calendar (free official sources), news blackout, alerts | Done |
+| 9 | Backtesting without look-ahead, per-instrument validation, trading journal | **Done (awaiting approval)** |
+| 10 | Hardening, optimisation and deployment | Planned |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
 
 ## Demo data policy
@@ -39,6 +40,7 @@ packages/
   ai-analyst/   Fact sheet, prompts, guardrails and Claude client for the AI analyst
   risk/         Position sizing, pip values, loss limits and trading protections
   calendar/     Official release schedules, iCalendar reader, news blackout windows
+  backtest/     Walk-forward replay, trade simulation, statistics and validation
   demo-data/    Seeded demo datasets for interface design only
 docs/           Data rules, assumptions and limitations
 ```

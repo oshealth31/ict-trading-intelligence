@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { familyProfile, type DerivFamily } from "@ict/core";
 import type { Analysis, MultiTimeframe } from "@ict/ict-engine";
-import { NATIVE_GRANULARITY } from "@ict/market-data";
+import { NATIVE_GRANULARITY, tickBarBlockSec } from "@ict/market-data";
 import { api, openTickStream, type CandlesResponse, type SyntheticCatalogue } from "@/lib/api";
 import { liveBarSpec, suddenMoveMarkers, suddenMoves, SUDDEN_MOVE_FAMILIES, SYNTH_TIMEFRAME_GROUPS } from "@/lib/synthetic";
 import type { LiveFeed } from "./candle-chart";
@@ -34,7 +34,7 @@ function remember(v: { symbol: string; tf: string }) {
 function footerFor(tf: string, tickReport?: CandlesResponse["tickReport"]): string {
   const kept = tickReport ? ` Built from ${tickReport.kept.toLocaleString()} ticks.` : "";
   if (tf === "Ticks") return "Raw ticks as received from Deriv, one point per tick. ICT analysis runs on bars.";
-  if (tf.endsWith("T")) return `Each bar holds ${tf.slice(0, -1)} ticks, counted from fixed 6-hour UTC boundaries so closed bars never change; a block's last bar may be shorter.${kept} Overlays use closed bars only.`;
+  if (tf.endsWith("T")) return `Each bar holds ${tf.slice(0, -1)} ticks, counted from fixed UTC boundaries (every ${tickBarBlockSec(Number(tf.slice(0, -1))) / 3600} h for this size) so closed bars never change; a block's last bar may be shorter.${kept} Overlays use closed bars only.`;
   if (tf.endsWith("S")) return `Seconds bars built from ticks on fixed UTC boundaries; a period with no ticks has no bar.${kept} Overlays use closed bars only.`;
   if (tf === "W" || tf === "M") return "Weekly and monthly bars are built from Deriv daily candles. Overlays use closed bars only.";
   return "Deriv candles. Overlays use closed bars only; the forming bar is shown but never analysed.";

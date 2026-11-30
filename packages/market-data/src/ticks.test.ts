@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anchoredTickBars, cleanTicks, isTickTimeframe, medianInterval, parseTickTimeframe, TickBuffer, ticksToTickBars, TICK_BAR_BLOCK_SEC } from "./ticks";
+import { anchoredTickBars, cleanTicks, tickBarBlockSec, isTickTimeframe, medianInterval, parseTickTimeframe, TickBuffer, ticksToTickBars, TICK_BAR_BLOCK_SEC } from "./ticks";
 import { describeHours, isOpenAt, parseTradingTimes } from "./trading-times";
 import type { Tick } from "./types";
 
@@ -55,6 +55,11 @@ describe("bars from ticks", () => {
     // The first block's last bar is short but complete once the block has ended.
     const lastOfFirst = full.filter((c) => c.time < B * 10).at(-1)!;
     expect(lastOfFirst.complete).toBe(true);
+  });
+
+  it("sizes tick-bar blocks to the bar size, always dividing the day", () => {
+    expect([10, 100, 250, 500, 1000].map(tickBarBlockSec)).toEqual([3600, 3600, 7200, 10800, 21600]);
+    for (const n of [10, 250, 500, 1000]) expect(86400 % tickBarBlockSec(n)).toBe(0);
   });
 
   it("knows which timeframes are built from ticks", () => {

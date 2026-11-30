@@ -64,7 +64,7 @@ These are read-only facts about contracts; the system still has no way to buy or
 - **Gaps are reported, never filled.** A gap is spacing over 5× the instrument's own median tick interval (and at least 10 s). With trading hours known, a gap during which the market was shut is labelled "closed" instead of "missing".
 - **Bars built from ticks** through `/candles`:
   - **Seconds bars** (`5S`, `10S`, `15S`, `30S`) sit on fixed UTC boundaries. A period with no ticks gets no bar.
-  - **Tick bars** (`10T` to `1000T`) are counted from fixed 6-hour UTC block boundaries, so the same ticks always give the same bars, however the window is fetched (no repainting). A block's last bar may hold fewer ticks; it is complete once the block has ended.
+  - **Tick bars** (`10T` to `1000T`) are counted from fixed UTC block boundaries (1 h up to 100T, 2 h for 250T, 3 h for 500T, 6 h for 1000T; sized after the live check showed 6-hour blocks left too few bars on 1-second indices), so the same ticks always give the same bars, however the window is fetched (no repainting). A block's last bar may hold fewer ticks; it is complete once the block has ended.
   - The bar still forming is always marked incomplete.
 - **Reconnection:**
   - **Refill after a drop:** the feed reconnects with back-off. Each live subscription then refills the ticks missed while offline from tick history, in order and marked as refilled, before the live ticks that arrived meanwhile. A tick is never sent twice. If more than 5,000 were missed, the oldest can't be recovered: a gap event is sent (also on the live stream as `event: gap`) instead of inventing prices.
@@ -92,7 +92,7 @@ With the Deriv Synthetic market selected, Chart analysis becomes a workspace bui
   - Time: M, W, D, 4H, 1H, **30M**, 15M, 5M, 1M;
   - Seconds: 30S, 15S, 10S, 5S;
   - Ticks: 1000T to 10T, plus a raw tick line.
-- **Live updates** on every intraday timeframe, including tick bars. Live tick bars follow the server's rule (N ticks, restarting at 6-hour UTC boundaries), and no tick is counted twice: each bar carries its last tick's time.
+- **Live updates** on every intraday timeframe, including tick bars. Live tick bars follow the server's rule (N ticks, restarting at fixed UTC boundaries: every 1 h up to 100T, 2 h for 250T, 3 h for 500T, 6 h for 1000T), and no tick is counted twice: each bar carries its last tick's time.
 - **ICT overlays on tick and seconds bars**, from the same engine, using closed bars only. A note says strategies are not validated on these bars yet (Stages D–E).
 - **Top-down view includes 30M** for synthetics.
 - **Family card:** what to watch, cautions, symbol and decimals, today's hours and open/closed status, and a reminder that no Forex sessions or kill zones apply.

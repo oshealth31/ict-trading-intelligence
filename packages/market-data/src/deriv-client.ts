@@ -16,7 +16,7 @@ import {
   type TickStreamGap,
   type TickSubscriptionHealth,
 } from "./types";
-import { anchoredTickBars, cleanTicks, medianInterval, parseTickTimeframe, TICK_BAR_BLOCK_SEC } from "./ticks";
+import { anchoredTickBars, cleanTicks, medianInterval, parseTickTimeframe, tickBarBlockSec } from "./ticks";
 import { parseTradingTimes, type TradingHours } from "./trading-times";
 
 /** Minimal WebSocket surface we rely on (browser / Node 22 / `ws`). */
@@ -89,8 +89,10 @@ interface TickSub {
 const OPEN = 1;
 const MAX_COUNT = 5000;
 const MAX_RANGE_TICKS = 50_000;
-/** Tick-built bars read at most this many ticks (about 10 requests). */
+/** Tick-built bars read at most this many ticks (about 10 requests)... */
 const TICK_CANDLE_MAX_TICKS = 20_000;
+/** ...except 1000-tick bars, whose 6-hour blocks need up to ~43,000 ticks on 1 s indices. */
+const TICK_CANDLE_MAX_TICKS_LARGE = 45_000;
 
 /**
  * Deriv market-data provider over the documented public WebSocket.
@@ -509,21 +511,27 @@ export class DerivClient implements MarketDataProvider {
     const count = Math.max(1, Math.min(opts.count ?? 300, 1000));
     const now = Math.floor(this.opts.now() / 1000);
     let start: number;
+    let maxTicks = TICK_CANDLE_MAX_TICKS;
+    const block = tf.kind === "ticks" ? tickBarBlockSec(tf.n) : 0;
     if (tf.kind === "seconds") {
       start = now - (count + 1) * tf.seconds;
     } else {
       // Estimate the window from the instrument's own tick rate, then start
-      // at a block boundary so the bars are the same on every fetch.
+      // at a block boundary so the bars are the same on every fetch. The
+      // boundary is the earliest one the tick limit can still cover in full.
+      if (tf.n >= 1000) maxTicks = TICK_CANDLE_MAX_TICKS_LARGE;
       const sample = await this.getTicks(symbol, { count: 60 });
       const interval = medianInterval(sample.map((t) => t.epoch)) ?? 2;
       const span = Math.ceil(count * tf.n * interval * 1.1);
-      start = Math.floor((now - span) / TICK_BAR_BLOCK_SEC) * TICK_BAR_BLOCK_SEC;
+      const wanted = Math.floor((now - span) / block) * block;
+      const affordable = Math.ceil((now - maxTicks * interval * 0.9) / block) * block;
+      start = Math.min(Math.max(wanted, affordable), Math.floor(now / block) * block);
     }
-    const range = await this.getTickRange(symbol, { start, maxTicks: TICK_CANDLE_MAX_TICKS, isOpen: opts.isOpen });
+    const range = await this.getTickRange(symbol, { start, maxTicks, isOpen: opts.isOpen });
     let ticks = range.ticks;
     if (tf.kind === "ticks" && range.truncated && ticks.length) {
       // The oldest ticks were cut: begin at the next whole block so counts stay exact.
-      const firstBlock = Math.ceil(ticks[0]!.epoch / TICK_BAR_BLOCK_SEC) * TICK_BAR_BLOCK_SEC;
+      const firstBlock = Math.ceil(ticks[0]!.epoch / block) * block;
       ticks = ticks.filter((t) => t.epoch >= firstBlock);
     }
     const bars = (tf.kind === "seconds" ? ticksToCandles(ticks, tf.seconds, now) : anchoredTickBars(ticks, tf.n, now)).slice(-count);

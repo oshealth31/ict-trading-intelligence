@@ -123,6 +123,19 @@ describe("Deriv Stage B: tick history, refill and watchdog", () => {
     expect(t50.candles.slice(0, -1).every((c) => c.complete)).toBe(true);
   });
 
+  it("returns the bars asked for on a fast index just after a block boundary", async () => {
+    const boundary = Math.floor((T0 + 200_000) / 3600) * 3600;
+    const now = boundary + 120;
+    const history: Array<[number, number]> = [];
+    for (let e = now - 12 * 3600; e < now; e++) history.push([e, 100 + (e % 13)]);
+    await setup(history, {}, now);
+    const s = await client.getTickCandles("1HZ75V", "100T", { count: 50 });
+    expect(s.candles).toHaveLength(50);
+    // Each bar starts on the 1-hour grid count: bars of one hour never straddle a boundary.
+    const starts = s.candles.filter((c) => c.time % 3600 === 0).length;
+    expect(starts).toBeGreaterThanOrEqual(1);
+  });
+
   it("reads trading hours", async () => {
     server = await startMockDeriv(0, {
       tradingTimes: { markets: [{ name: "Derived", submarkets: [{ name: "Forex Basket", symbols: [{ name: "EUR Basket", underlying_symbol: "WLDEUR", times: { open: ["00:00:00"], close: ["23:59:59"] }, trading_days: ["Mon", "Tue", "Wed", "Thu", "Fri"] }] }] }] },

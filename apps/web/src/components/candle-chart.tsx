@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { tickBarBlockSec } from "@ict/market-data";
 import { BoxesPrimitive } from "./box-primitive";
 import type { Overlays } from "@/lib/overlays";
 import {
@@ -35,8 +36,6 @@ export interface Bar {
   end?: number;
 }
 
-/** Tick bars restart their count at these UTC boundaries (matches the server). */
-const TICK_BAR_BLOCK_SEC = 6 * 3600;
 
 export interface LiveFeed {
   /** Subscribe to ticks; returns an unsubscribe function. */
@@ -172,8 +171,9 @@ export function CandleChart({
           // Same rule as the server: N ticks per bar, restarting at each block.
           if (epoch <= lastTickEpoch) return;
           lastTickEpoch = epoch;
-          const block = Math.floor(epoch / TICK_BAR_BLOCK_SEC);
-          const sameBlock = last && Math.floor(last.time / TICK_BAR_BLOCK_SEC) === block;
+          const blockSec = tickBarBlockSec(ticksPerBar);
+          const block = Math.floor(epoch / blockSec);
+          const sameBlock = last && Math.floor(last.time / blockSec) === block;
           if (!last || !sameBlock || (last.ticks ?? ticksPerBar) >= ticksPerBar) last = { time: epoch, open: quote, high: quote, low: quote, close: quote, ticks: 1 };
           else last = { ...last, high: Math.max(last.high, quote), low: Math.min(last.low, quote), close: quote, ticks: (last.ticks ?? 0) + 1 };
           candleSeries.update({ time: last.time as UTCTimestamp, open: last.open, high: last.high, low: last.low, close: last.close });

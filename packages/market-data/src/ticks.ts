@@ -174,16 +174,28 @@ export class TickBuffer {
   }
 }
 
-/** Tick bars restart their count at each block boundary (6 hours, UTC). */
+/** Longest block: tick bars restart their count at least every 6 hours (UTC). */
 export const TICK_BAR_BLOCK_SEC = 6 * 3600;
 
 /**
- * Tick bars counted from fixed UTC block boundaries, so the same ticks
+ * Block length for N-tick bars, sized so a block holds about 20 or more
+ * bars on a one-tick-per-second index while staying readable within the
+ * tick-history limit. Blocks always divide the UTC day evenly.
+ */
+export function tickBarBlockSec(n: number): number {
+  if (n <= 100) return 3600;
+  if (n <= 250) return 2 * 3600;
+  if (n <= 500) return 3 * 3600;
+  return TICK_BAR_BLOCK_SEC;
+}
+
+/**
+ * Tick bars counted from fixed UTC block boundaries (see tickBarBlockSec), so the same ticks
  * always give the same bars however the window is fetched (no repainting
  * of closed bars). A block's last bar may hold fewer than N ticks; it is
  * complete once the block has ended.
  */
-export function anchoredTickBars(ticks: Tick[], n: number, nowSec: number, blockSec = TICK_BAR_BLOCK_SEC): Candle[] {
+export function anchoredTickBars(ticks: Tick[], n: number, nowSec: number, blockSec = tickBarBlockSec(n)): Candle[] {
   const out: Candle[] = [];
   let i = 0;
   while (i < ticks.length) {

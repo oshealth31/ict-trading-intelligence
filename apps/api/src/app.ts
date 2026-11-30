@@ -1078,6 +1078,25 @@ export function buildApp(deps: AppDeps) {
         return { answered: !!cf, contracts: avail.length, keys: [...new Set(avail.flatMap((x) => Object.keys(x)))].sort(), types: [...new Set(avail.map((x) => x.contract_type))].sort(), example: avail.find((x) => x.contract_type === "MULTUP") ?? avail[0] ?? null };
       });
     }
+    // Deriv Stage F research: how the public proposal call prices a multiplier (read-only, never bought).
+    const preview = (deps.provider as unknown as { previewContract?: (p: Record<string, unknown>) => Promise<Record<string, unknown>> }).previewContract;
+    if (preview) {
+      const shapes: Array<[string, Record<string, unknown>]> = [
+        ["symbol", { amount: 10, basis: "stake", contract_type: "MULTUP", currency: "USD", symbol: "R_75", multiplier: 100, limit_order: { stop_loss: 3, take_profit: 6 } }],
+        ["underlying_symbol", { amount: 10, basis: "stake", contract_type: "MULTUP", currency: "USD", underlying_symbol: "R_75", multiplier: 100, limit_order: { stop_loss: 3, take_profit: 6 } }],
+        ["boom down", { amount: 10, basis: "stake", contract_type: "MULTDOWN", currency: "USD", underlying_symbol: "BOOM1000", multiplier: 100, limit_order: { stop_loss: 3 } }],
+      ];
+      for (const [name, p] of shapes) {
+        await step(`research proposal ${name}`, async () => {
+          try {
+            const r = await preview.call(deps.provider, p);
+            return { answered: true, keys: Object.keys(r), proposal: r.proposal ?? null, error: r.error ?? null };
+          } catch (e) {
+            return { answered: false, error: e instanceof Error ? e.message : String(e) };
+          }
+        });
+      }
+    }
     // Deriv Stage B: tick history against the real feed.
     const nowSec = Math.floor(now() / 1000);
     await step("ticks 1HZ75V 2h", async () => {

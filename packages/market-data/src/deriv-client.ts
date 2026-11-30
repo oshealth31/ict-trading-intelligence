@@ -412,6 +412,18 @@ export class DerivClient implements MarketDataProvider {
     return msg;
   }
 
+  /**
+   * Price a contract WITHOUT buying it (Deriv's public `proposal` call).
+   * Only these keys are passed through, `subscribe` is never set, and
+   * there is no buy method anywhere in this client: it cannot trade.
+   */
+  async previewContract(params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const ALLOWED = ["amount", "basis", "contract_type", "currency", "symbol", "underlying_symbol", "multiplier", "limit_order", "cancellation", "duration", "duration_unit"];
+    const req: Record<string, unknown> = { proposal: 1 };
+    for (const k of ALLOWED) if (params[k] !== undefined) req[k] = params[k];
+    return (await this.request(req)) as unknown as Record<string, unknown>;
+  }
+
   /** Raw active_symbols items, for diagnostics and research (no trading data). */
   async rawActiveSymbols(mode: "brief" | "full" = "brief"): Promise<Array<Record<string, unknown>>> {
     const msg = await this.request({ active_symbols: mode });

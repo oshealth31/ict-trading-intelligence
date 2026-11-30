@@ -22,7 +22,8 @@ jobs:
     steps:
       - name: Ping health endpoint
         env:
-          APP_URL: ${{ vars.APP_URL }}
+          # Public address of the service (not a secret). A repository variable APP_URL overrides it.
+          APP_URL: ${{ vars.APP_URL || 'https://ict-trading-intelligence.onrender.com' }}
         run: |
           if [ -z "$APP_URL" ]; then echo "Set the APP_URL repository variable to enable."; exit 0; fi
           # A sleeping free service takes up to a minute to wake.

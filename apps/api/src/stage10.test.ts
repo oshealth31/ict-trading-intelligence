@@ -83,6 +83,21 @@ describe("Stage 10 hardening", () => {
     await app2.close();
   });
 
+  it("runs the start-up self-check against the feed without exposing secrets", async () => {
+    const live = await startMockDeriv(0, { endEpoch: () => 1_800_000_000 });
+    const p = new DerivClient({ url: live.url, now: () => 1_800_000_030_000 });
+    const app = buildApp({ provider: p, store: createMemoryStore(), auth, storeKind: "memory", fetch: offline });
+    const r = (await (app as unknown as { selfCheck: () => Promise<Record<string, unknown>> }).selfCheck()) as Record<string, { error?: string } & Record<string, unknown>>;
+    expect(r.instruments!.error).toBeUndefined();
+    expect(r["candles frxEURUSD 5M"]!.closed).toBeGreaterThan(0);
+    expect(r["setups frxEURUSD"]!.ok).toBe(true);
+    expect((r.calendar!.sources as string[]).join(" ")).toMatch(/central-banks:schedule/);
+    expect(JSON.stringify(r)).not.toMatch(/argon2|admin@example.com|hhhh/);
+    p.close();
+    await app.close();
+    await live.close();
+  });
+
   it("hides server error details and limits request floods", async () => {
     const store = createMemoryStore();
     store.listInstruments = async () => {

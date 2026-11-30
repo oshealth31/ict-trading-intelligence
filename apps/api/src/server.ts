@@ -53,7 +53,18 @@ const app = buildApp({
 
 app
   .listen({ port, host })
-  .then((addr) => console.log(`API listening on ${addr}`))
+  .then((addr) => {
+    console.log(`API listening on ${addr}`);
+    if (env.SELF_CHECK !== "off") {
+      // Give the feed a moment to connect, then log what the live server can see.
+      setTimeout(() => {
+        (app as unknown as { selfCheck: () => Promise<unknown> })
+          .selfCheck()
+          .then((r) => console.log(`[self-check] ${JSON.stringify(r)}`))
+          .catch((e: Error) => console.warn(`[self-check] failed: ${e.message}`));
+      }, 8000);
+    }
+  })
   .catch((err) => {
     console.error(err);
     process.exit(1);

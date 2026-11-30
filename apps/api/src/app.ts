@@ -746,5 +746,51 @@ export function buildApp(deps: AppDeps) {
     });
   });
 
+  /**
+   * Start-up diagnostics written to the logs: proves the deployed server sees
+   * real instruments, real candles, the calendar sources and the full model
+   * pipeline. Logs counts and states only, never secrets or personal data.
+   */
+  const selfCheck = async () => {
+    const out: Record<string, unknown> = {};
+    const step = async (name: string, fn: () => Promise<unknown>) => {
+      try {
+        out[name] = await fn();
+      } catch (e) {
+        out[name] = { error: e instanceof Error ? e.message : String(e) };
+      }
+    };
+    await step("instruments", async () => {
+      const list = await deps.provider.discoverInstruments();
+      await deps.store.upsertInstruments(list);
+      instrumentsRefreshedAt = now();
+      const forex = list.filter((i) => i.market === "forex");
+      return { forex: forex.length, supportedForex: forex.filter((i) => i.forexSymbol).map((i) => i.forexSymbol).sort(), deriv: list.filter((i) => i.market === "deriv").length, derivSample: list.filter((i) => i.market === "deriv").slice(0, 6).map((i) => i.apiSymbol) };
+    });
+    for (const [sym, tf] of [["frxEURUSD", "5M"], ["R_75", "1M"], ["frxEURUSD", "W"]] as const) {
+      await step(`candles ${sym} ${tf}`, async () => {
+        const c = await deps.provider.getCandles(sym, tf, { count: 300 });
+        const closed = c.candles.filter((x) => x.complete);
+        const last = closed.at(-1);
+        return { kind: c.kind, bars: c.candles.length, closed: closed.length, decimals: c.decimals, lastClosedAt: last ? new Date(last.time * 1000).toISOString() : null, lastClose: last?.close ?? null, validation: c.validation };
+      });
+    }
+    if (deps.auth) {
+      const actor = deps.auth.adminEmail;
+      await step("setups frxEURUSD", async () => {
+        const e = await evaluateSetups("frxEURUSD", "forex", actor);
+        if (!e.ok) return { ok: false, missing: e.r.missing.map((m) => m.timeframe) };
+        return { ok: true, stale: e.r.stale, asOf: e.m5.asOf ? new Date(e.m5.asOf * 1000).toISOString() : null, htfBias: e.r.mtf?.htfBias, statuses: e.results.map((r) => `${r.modelId}:${r.status}`) };
+      });
+      await step("calendar", async () => {
+        const c = await calendar.all(actor);
+        return { events: c.events.length, sources: c.sources.map((x) => `${x.key}:${x.state}`) };
+      });
+    }
+    out.memoryMb = Math.round(process.memoryUsage().rss / 1048576);
+    return out;
+  };
+  app.decorate("selfCheck", selfCheck);
+
   return app;
 }

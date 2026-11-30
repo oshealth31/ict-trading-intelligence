@@ -86,7 +86,7 @@ export function createMemoryStore(): Store {
       return trades.filter((t) => t.actor === actor && (t.openedAt >= since || t.closedAt === null)).sort((a, b) => b.openedAt - a.openedAt);
     },
     async addTrade(t) {
-      const row: StoredTrade = { ...t, id: String(++tradeId), exit: null, pnl: null, closedAt: null };
+      const row: StoredTrade = { ...t, contract: t.contract ?? null, id: String(++tradeId), exit: null, pnl: null, closedAt: null };
       trades.push(row);
       return row;
     },

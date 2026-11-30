@@ -165,7 +165,7 @@ export function buildApp(deps: AppDeps) {
   };
   const loadSeries = createSeriesLoader(deps.provider, deps.store, { cacheMs: deps.seriesCacheMs ?? 20_000 });
   const calendar = createCalendarService({ store: deps.store, now, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.contactEmail ? { contactEmail: deps.contactEmail } : {}) });
-  const risk = createRiskService(deps.store, loadSeries, now, (actor) => calendar.newsContext(actor));
+  const risk = createRiskService(deps.store, loadSeries, now, (actor) => calendar.newsContext(actor), { provider: deps.provider, familyOf: (s) => familyOfSymbol(s) });
   const channels = [inAppChannel, ...(deps.channels ?? [])];
   const alerts = createAlertService({
     store: deps.store,
@@ -589,7 +589,9 @@ export function buildApp(deps: AppDeps) {
             : derivStatus !== "Confirmed setup"
               ? { allowed: false, reason: "Validated on this index, but no confirmed setup right now." }
               : { allowed: true, reason: "Confirmed setup from a strategy validated on this index by its own backtest. Not a promise of profit." };
-      return { ...withV, derivStatus, role, recommendation, notes: [...res.notes, stopBufferNote(family)] };
+      // Contract sizing is shown only with a recommendation, so an unvalidated setup never looks tradeable.
+      const riskOut = recommendation.allowed ? (res as { risk?: unknown }).risk : (res as { risk?: { blocked?: boolean } }).risk?.blocked ? (res as { risk?: unknown }).risk : { sizing: "hidden", note: "Contract sizing is shown only for recommended setups." };
+      return { ...withV, risk: riskOut, derivStatus, role, recommendation, notes: [...res.notes, stopBufferNote(family)] };
     });
     const excluded = plan?.excluded.map((e) => ({ modelId: e.strategy.model.id, modelName: e.strategy.model.name, reason: e.reason })) ?? [];
     return { ok: true as const, r, m5, results: gated, family, excluded };
@@ -754,7 +756,31 @@ export function buildApp(deps: AppDeps) {
     const stop = Number(b.stop);
     if (!(entry > 0) || !(stop > 0) || entry === stop) return reply.code(400).send({ error: "entry and stop must be positive and different" });
     try {
+      // Synthetic indices are sized as Deriv multiplier contracts (Stage F).
+      if (marketOf(b.symbol) === "deriv") return { market: "deriv", ...(await risk.sizeSynthetic(req.user!.email, { apiSymbol: b.symbol, entry, stop, target: numOr(b.target) ?? null, riskPct: numOr(b.riskPct) })) };
       return await risk.sizeAndCheck(req.user!.email, { apiSymbol: b.symbol, entry, stop, target: numOr(b.target) ?? null, riskPct: numOr(b.riskPct) });
+    } catch (e) {
+      return riskError(reply, e);
+    }
+  });
+
+  /** Multiplier terms Deriv offers on a synthetic index (public contracts_for + a read-only quote). */
+  app.get<{ Querystring: { symbol?: string } }>("/synthetic/terms", async (req, reply) => {
+    const { symbol } = req.query;
+    if (!symbol || !SYMBOL_RE.test(symbol) || marketOf(symbol) !== "deriv") return reply.code(400).send({ error: "a synthetic symbol is required" });
+    const profile = await risk.getProfile(req.user!.email);
+    const currency = ["USD", "EUR", "GBP", "AUD"].includes(profile.accountCurrency) ? profile.accountCurrency : "USD";
+    try {
+      const out: Record<string, unknown> = { symbol, currency, family: await familyOfSymbol(symbol), source: "Deriv contracts_for and proposal (read-only quotes)" };
+      for (const type of ["MULTUP", "MULTDOWN"] as const) {
+        try {
+          const t = await risk.syntheticTerms(symbol, type, currency);
+          out[type] = { multipliers: t.spec.multipliers, minStake: t.spec.minStake, maxStake: t.spec.maxStake, commissionPct: Math.round(t.commissionRate * 1e6) / 1e4, stopOutPct: Math.round(t.stopOutFraction * 1000) / 10, checkedAt: new Date(t.checkedAt * 1000).toISOString() };
+        } catch (e) {
+          out[type] = { unavailable: e instanceof Error ? e.message : String(e) };
+        }
+      }
+      return out;
     } catch (e) {
       return riskError(reply, e);
     }
@@ -769,6 +795,20 @@ export function buildApp(deps: AppDeps) {
     const stop = Number(b.stop);
     if (typeof b.symbol !== "string" || !SYMBOL_RE.test(b.symbol)) return reply.code(400).send({ error: "symbol is required" });
     if (b.direction !== "long" && b.direction !== "short") return reply.code(400).send({ error: "direction must be long or short" });
+    if (marketOf(b.symbol) === "deriv") {
+      // A synthetic trade you placed yourself on Deriv: stake and multiplier as in the contract.
+      const stake = Number(b.stake);
+      const multiplier = Number(b.multiplier);
+      if (!(stake > 0) || stake > 100000 || !(multiplier > 0) || !(entry > 0) || !(stop > 0) || entry === stop) return reply.code(400).send({ error: "stake, multiplier, entry and stop are required" });
+      if ((b.direction === "long") !== entry > stop) return reply.code(400).send({ error: "The stop must be below the entry for a long and above it for a short." });
+      try {
+        const t = await risk.logSyntheticTrade(req.user!.email, { apiSymbol: b.symbol, direction: b.direction, stake, multiplier, entry, stop, target: numOr(b.target) ?? null, commission: numOr(b.commission) ?? null, modelId: typeof b.modelId === "string" ? b.modelId : null, notes: typeof b.notes === "string" ? b.notes.slice(0, 2000) : "" });
+        await deps.store.audit(req.user!.email, "trade_logged", { id: t.id, symbol: t.symbol });
+        return t;
+      } catch (e) {
+        return riskError(reply, e);
+      }
+    }
     if (!(lots > 0) || lots > 100 || !(entry > 0) || !(stop > 0) || entry === stop) return reply.code(400).send({ error: "lots, entry and stop are required" });
     if ((b.direction === "long") !== entry > stop) return reply.code(400).send({ error: "The stop must be below the entry for a long and above it for a short." });
     try {
@@ -780,11 +820,14 @@ export function buildApp(deps: AppDeps) {
     }
   });
 
-  app.post<{ Params: { id: string }; Body: { exit?: unknown } }>("/trades/:id/close", async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { exit?: unknown; pnl?: unknown } }>("/trades/:id/close", async (req, reply) => {
     const exit = Number(req.body?.exit);
     if (!(exit > 0)) return reply.code(400).send({ error: "exit price is required" });
+    // Synthetic trades may record the actual result from the Deriv statement.
+    const pnl = req.body?.pnl === undefined || req.body?.pnl === null || req.body?.pnl === "" ? null : Number(req.body.pnl);
+    if (pnl !== null && !Number.isFinite(pnl)) return reply.code(400).send({ error: "pnl must be a number" });
     try {
-      const t = await risk.closeTrade(req.user!.email, req.params.id, exit);
+      const t = await risk.closeTrade(req.user!.email, req.params.id, exit, pnl);
       if (!t) return reply.code(404).send({ error: "Open trade not found" });
       await deps.store.audit(req.user!.email, "trade_closed", { id: t.id, pnl: t.pnl });
       return t;
@@ -1155,6 +1198,28 @@ export function buildApp(deps: AppDeps) {
         if (!e.ok) return { ok: false, missing: e.r.missing.map((m) => m.timeframe) };
         return { ok: true, stale: e.r.stale, asOf: e.m5.asOf ? new Date(e.m5.asOf * 1000).toISOString() : null, htfBias: e.r.mtf?.htfBias, statuses: e.results.map((r) => `${r.modelId}:${r.status}`) };
       });
+      // Deriv Stage F: size a contract from the live price and check it against Deriv's own quote.
+      for (const [sym, dir] of [["R_75", "long"], ["BOOM1000", "short"]] as const) {
+        await step(`contract sizing ${sym}`, async () => {
+          const r = await loadSeries(sym, "1M", 3);
+          const last = r.ok ? r.data.candles.at(-1)?.close : undefined;
+          if (!last) return { error: "no price" };
+          const dist = last * 0.002;
+          const entry = last;
+          const stop = dir === "long" ? last - dist : last + dist;
+          const target = dir === "long" ? last + 3 * dist : last - 3 * dist;
+          const z = await risk.sizeSynthetic(actor, { apiSymbol: sym, entry, stop, target });
+          const c = z.sizing.chosen;
+          return {
+            family: z.family,
+            riskAmount: z.riskAmount,
+            maxWorstCase: z.maxWorstCase,
+            chosen: c ? { type: z.sizing.contractType, multiplier: c.multiplier, stake: c.stake, stopLoss: c.stopLossAmount, takeProfit: c.takeProfitAmount, commission: c.commission, stopFraction: c.stopFraction } : null,
+            derivQuote: z.quote ? { commission: z.quote.commission, stopDistanceDeriv: z.quote.stopDistance.deriv, stopDistancePlan: z.quote.stopDistance.plan } : null,
+            allowed: z.evaluation.allowed,
+          };
+        });
+      }
       for (const sym of ["R_75", "BOOM1000", "CRASH500", "stpRNG"]) {
         await step(`synthetic setups ${sym}`, async () => {
           const e = await evaluateSetups(sym, "deriv", actor);

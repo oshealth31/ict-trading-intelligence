@@ -37,6 +37,10 @@ export async function startMockDeriv(
     tickHistory?: () => Array<[number, number]>;
     /** Most ticks one history request returns (the live feed gives about 2,000). */
     historyPageCap?: number;
+    /** Multiplier terms for contracts_for / proposal (set to null to offer none). */
+    multipliers?: { range: number[]; minStake: number; maxStake: number; commissionRate: number; stopOutFraction: number } | null;
+    /** Spot price used by proposal answers. */
+    spot?: () => number;
     /** Raw trading_times payload to return. */
     tradingTimes?: unknown;
   } = {},
@@ -88,6 +92,26 @@ export async function startMockDeriv(
           return { epoch, open: o, high: Math.max(o, c) + 0.5, low: Math.min(o, c) - 0.5, close: c };
         });
         return send({ msg_type: "candles", candles, pip_size: 2 });
+      }
+      if (req.contracts_for) {
+        const m = opts.multipliers === undefined ? { range: [50, 100, 200, 300, 500], minStake: 1, maxStake: 500, commissionRate: 0.00029, stopOutFraction: 1 } : opts.multipliers;
+        const available = m ? (["MULTUP", "MULTDOWN"] as const).map((t) => ({ contract_type: t, contract_category: "multiplier", multiplier_range: m.range, min_stake: m.minStake, max_stake: m.maxStake, cancellation_range: ["5m", "60m"] })) : [];
+        return send({ msg_type: "contracts_for", contracts_for: { available } });
+      }
+      if (req.proposal) {
+        const m = opts.multipliers === undefined ? { range: [50, 100, 200, 300, 500], minStake: 1, maxStake: 500, commissionRate: 0.00029, stopOutFraction: 1 } : opts.multipliers;
+        if (!m) return send({ msg_type: "proposal", error: { code: "ContractBuyValidationError", message: "Trading is not offered for this asset." } });
+        const stake = Number(req.amount);
+        const mult = Number(req.multiplier);
+        const spot = opts.spot ? opts.spot() : 1000;
+        const up = req.contract_type === "MULTUP";
+        const commission = Math.round(stake * mult * m.commissionRate * 100) / 100;
+        const priceFor = (loss: number) => spot * (1 + ((up ? -1 : 1) * (loss - commission)) / (stake * mult));
+        const lo = (req.limit_order ?? {}) as { stop_loss?: number; take_profit?: number };
+        const limit: Record<string, unknown> = { stop_out: { order_amount: -stake * m.stopOutFraction, value: String(priceFor(stake * m.stopOutFraction)) } };
+        if (lo.stop_loss !== undefined) limit.stop_loss = { order_amount: -lo.stop_loss, value: String(priceFor(lo.stop_loss)) };
+        if (lo.take_profit !== undefined) limit.take_profit = { order_amount: lo.take_profit, value: String(spot * (1 + ((up ? 1 : -1) * (lo.take_profit + commission)) / (stake * mult))) };
+        return send({ msg_type: "proposal", proposal: { ask_price: stake, commission, multiplier: mult, spot, limit_order: limit, validation_params: { stake: { min: String(m.minStake), max: String(m.maxStake) }, stop_loss: { min: String(commission + 0.01), max: String(stake * m.stopOutFraction) } } } });
       }
       if (req.trading_times) {
         return opts.tradingTimes ? send({ msg_type: "trading_times", trading_times: opts.tradingTimes }) : send({ msg_type: "error", error: { code: "NotAvailable", message: "No trading times in mock" } });

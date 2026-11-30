@@ -237,6 +237,17 @@ export interface StoredTrade {
   notes: string;
   openedAt: number;
   closedAt: number | null;
+  /** Synthetic trades: the multiplier contract (lots then holds the stake). */
+  contract?: TradeContract | null;
+}
+
+export interface TradeContract {
+  type: "MULTUP" | "MULTDOWN";
+  multiplier: number;
+  stake: number;
+  commission: number;
+  /** The most the trade can lose: the stake. */
+  worstCase: number;
 }
 
 function rowToTrade(r: Record<string, unknown>): StoredTrade {
@@ -260,6 +271,7 @@ function rowToTrade(r: Record<string, unknown>): StoredTrade {
     notes: String(r.notes ?? ""),
     openedAt: t(r.opened_at)!,
     closedAt: t(r.closed_at),
+    contract: (r.contract as TradeContract | null) ?? null,
   };
 }
 
@@ -427,9 +439,9 @@ export function createPgStore(connectionString: string): Store {
 
     async addTrade(t) {
       const r = await pool.query(
-        `INSERT INTO trades (actor, api_symbol, symbol, market, direction, lots, entry, stop, target, risk_amount, model_id, notes, opened_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [t.actor, t.apiSymbol, t.symbol, t.market, t.direction, t.lots, t.entry, t.stop, t.target, t.riskAmount, t.modelId, t.notes, new Date(t.openedAt * 1000)],
+        `INSERT INTO trades (actor, api_symbol, symbol, market, direction, lots, entry, stop, target, risk_amount, model_id, notes, opened_at, contract)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+        [t.actor, t.apiSymbol, t.symbol, t.market, t.direction, t.lots, t.entry, t.stop, t.target, t.riskAmount, t.modelId, t.notes, new Date(t.openedAt * 1000), t.contract ? JSON.stringify(t.contract) : null],
       );
       return rowToTrade(r.rows[0]);
     },

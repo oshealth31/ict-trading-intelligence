@@ -40,7 +40,17 @@ export function ModelCard({
   // Synthetics: BUY/SELL only when the strategy is validated on this index and the setup is confirmed.
   const synthetic = derivStatus !== undefined;
   const recommended = !synthetic || !!r.recommendation?.allowed;
-  const risk = r.risk as { lots?: number; riskAmount?: number; riskPct?: number; note?: string } | undefined;
+  const risk = r.risk as
+    | {
+        lots?: number;
+        riskAmount?: number;
+        riskPct?: number;
+        note?: string;
+        currency?: string;
+        contract?: { type: "MULTUP" | "MULTDOWN"; multiplier: number; stake: number; stopLossAmount: number; takeProfitAmount: number | null; worstCase: number; commission: number };
+        quote?: { commission: number } | null;
+      }
+    | undefined;
   const noTrade = r.status === "No trade";
   const [open, setOpen] = useState(!noTrade && r.status !== "Waiting for setup");
   const p = r.plan;
@@ -92,7 +102,13 @@ export function ModelCard({
                 <Field key={i} label={`TP${i + 1} · ${t.label}`} value={fp(t.price)} tone="bull" />
               ))}
               {risk?.lots !== undefined && <Field label="Position size (your rules)" value={`${risk.lots.toFixed(2)} lots · ${risk.riskPct}%`} />}
-              {risk?.note && <Field label="Position size" value={risk.note} />}
+              {risk?.contract && (
+                <Field
+                  label="Contract (your rules)"
+                  value={`Multiplier ${risk.contract.type === "MULTUP" ? "Up" : "Down"} ×${risk.contract.multiplier} · stake ${risk.contract.stake.toFixed(2)} · stop-loss ${risk.contract.stopLossAmount.toFixed(2)}${risk.contract.takeProfitAmount !== null ? ` · take-profit ${risk.contract.takeProfitAmount.toFixed(2)}` : ""} · worst case ${risk.contract.worstCase.toFixed(2)} ${risk.currency ?? ""}${risk.quote ? " · priced by Deriv" : ""}`}
+                />
+              )}
+              {risk?.note && <Field label={synthetic ? "Contract size" : "Position size"} value={risk.note} />}
             </div>
           )}
           <div>

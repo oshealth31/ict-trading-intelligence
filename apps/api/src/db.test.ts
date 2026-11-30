@@ -80,6 +80,15 @@ describe.skipIf(!url)("Postgres store", () => {
     expect(await store.listTrades("someone-else", 0)).toHaveLength(0);
   });
 
+  it("stores a synthetic trade's multiplier contract", async () => {
+    const contract = { type: "MULTDOWN" as const, multiplier: 200, stake: 25.5, commission: 0.46, worstCase: 25.5 };
+    const t = await store.addTrade({ actor: "s@x", apiSymbol: "BOOM1000", symbol: "BOOM1000", market: "deriv", direction: "short", lots: 25.5, entry: 15747.089, stop: 15790, target: 15600, riskAmount: 14.3, modelId: "post-spike", notes: "", openedAt: 1_800_000_000, contract });
+    expect(t.contract).toEqual(contract);
+    expect((await store.listTrades("s@x", 0))[0]!.contract).toEqual(contract);
+    const fx = (await store.listTrades("a@x", 0))[0]!;
+    expect(fx.contract).toBeNull();
+  });
+
   it("stores AI exchanges", async () => {
     await expect(store.saveAiMessage({ actor: "a@x", kind: "ask", symbol: "R_75", question: "q", answer: "a", source: "engine-summary", model: null, noTrade: true, warnings: [], citedFacts: [] })).resolves.toBeUndefined();
   });

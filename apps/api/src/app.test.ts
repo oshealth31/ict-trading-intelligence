@@ -178,9 +178,11 @@ describe("API with a mock Deriv feed", () => {
     expect(body.evaluation.allowed).toBe(true);
   });
 
-  it("refuses to size synthetic indices until contract specs are verified", async () => {
-    const r = await app.inject({ method: "POST", url: "/risk/size", headers: { cookie }, payload: { symbol: "R_75", entry: 100, stop: 99 } });
-    expect(r.statusCode).toBe(422);
+  it("sizes synthetic indices as Deriv multiplier contracts (Stage F), never as lots", async () => {
+    const r = await app.inject({ method: "POST", url: "/risk/size", headers: { cookie }, payload: { symbol: "R_75", entry: 100, stop: 99.9 } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ market: "deriv", sizing: { contractType: "MULTUP" } });
+    expect(r.json().lots).toBeUndefined();
   });
 
   it("logs and closes trades, and the cooldown blocks the next trade after a loss", async () => {

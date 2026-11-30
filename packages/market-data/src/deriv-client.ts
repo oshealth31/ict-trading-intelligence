@@ -15,6 +15,7 @@ import {
   type TickRangeOptions,
   type TickStreamGap,
   type TickSubscriptionHealth,
+  type MultiplierContractSpec,
 } from "./types";
 import { anchoredTickBars, cleanTicks, medianInterval, parseTickTimeframe, tickBarBlockSec } from "./ticks";
 import { parseTradingTimes, type TradingHours } from "./trading-times";
@@ -410,6 +411,26 @@ export class DerivClient implements MarketDataProvider {
     if (call !== "contracts_for" && call !== "trading_times") throw new Error("Not a read-only research call");
     const msg = (await this.request({ [call]: arg })) as unknown as Record<string, unknown>;
     return msg;
+  }
+
+  /** Multiplier terms from contracts_for (public). Null when the index offers no multipliers. */
+  async getMultiplierSpec(symbol: string): Promise<MultiplierContractSpec | null> {
+    const msg = (await this.request({ contracts_for: symbol })) as unknown as { contracts_for?: { available?: Array<Record<string, unknown>> } };
+    const mult = (msg.contracts_for?.available ?? []).filter((x) => x.contract_type === "MULTUP" || x.contract_type === "MULTDOWN");
+    if (!mult.length) return null;
+    const nums = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
+    const multipliers = [...new Set(mult.flatMap((x) => nums(x.multiplier_range)))].sort((a, b) => a - b);
+    const mins = mult.map((x) => Number(x.min_stake)).filter((n) => Number.isFinite(n) && n > 0);
+    const maxs = mult.map((x) => Number(x.max_stake)).filter((n) => Number.isFinite(n) && n > 0);
+    if (!multipliers.length || !mins.length || !maxs.length) return null;
+    return {
+      symbol,
+      multipliers,
+      minStake: Math.max(...mins),
+      maxStake: Math.min(...maxs),
+      cancellation: [...new Set(mult.flatMap((x) => (Array.isArray(x.cancellation_range) ? x.cancellation_range.map(String) : [])))],
+      types: [...new Set(mult.map((x) => x.contract_type as "MULTUP" | "MULTDOWN"))],
+    };
   }
 
   /**

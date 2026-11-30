@@ -7,6 +7,7 @@ import { FOREX_INSTRUMENTS, formatPrice } from "@ict/core";
 import { DEFAULT_PROFILE, evaluate, positionSize, ratesNeeded, summarise, type RiskCheck, type RiskEvaluation, type RiskProfile, type RiskSummary, type SizeResult } from "@ict/risk";
 import { demoForexQuotes } from "@ict/demo-data";
 import { useMarket } from "@/lib/market-context";
+import { SyntheticCalculator } from "@/components/synthetic-calculator";
 import { useDataMode } from "@/lib/data-mode";
 import { api, type TradeRow } from "@/lib/api";
 import { Badge, Card, PageHeader, ProvenanceTag, Stat, Table, Td } from "@/components/ui";
@@ -82,6 +83,7 @@ export default function RiskPage() {
   const [result, setResult] = useState<{ size: SizeResult; evaluation: RiskEvaluation } | null>(null);
   const [calcError, setCalcError] = useState<string | null>(null);
   const [exits, setExits] = useState<Record<string, string>>({});
+  const [pnls, setPnls] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     if (!live) {
@@ -157,7 +159,9 @@ export default function RiskPage() {
     const exit = Number(exits[id]);
     if (!(exit > 0)) return setMsg("Enter the exit price.");
     try {
-      await api.closeTrade(id, exit);
+      const actual = pnls[id] !== undefined && pnls[id] !== "" ? Number(pnls[id]) : null;
+      if (actual !== null && !Number.isFinite(actual)) return setMsg("The P/L must be a number.");
+      await api.closeTrade(id, exit, actual);
       setMsg("Trade closed.");
       void load();
     } catch (e) {
@@ -185,9 +189,9 @@ export default function RiskPage() {
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
-        <Card title="Position size calculator" action={<Badge tone="accent">{live ? "Live rates from Deriv" : "Demo rates"}</Badge>}>
+        <Card title={market === "deriv" ? "Contract size calculator" : "Position size calculator"} action={<Badge tone="accent">{market === "deriv" ? (live ? "Live Deriv terms" : "Needs live data") : live ? "Live rates from Deriv" : "Demo rates"}</Badge>}>
           {market === "deriv" ? (
-            <p className="text-[13px] text-muted">Synthetic indices are sized by contract, not Forex pips. Contract specifications are retrieved and verified in Deriv Stage F, so no size is calculated until then.</p>
+            <SyntheticCalculator live={live} onLogged={(m) => { setMsg(m); void load(); }} />
           ) : (
             <>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -254,20 +258,21 @@ export default function RiskPage() {
       <div className="mt-4 grid gap-4 xl:grid-cols-2">
         <Card title={`Open trades (${open.length})`} padded={false}>
           {open.length ? (
-            <Table head={["Pair", "Side", "Lots", "Entry", "Stop", "Risk", "Close at"]}>
+            <Table head={["Instrument", "Side", "Size", "Entry", "Stop", "Risk", "Close at"]}>
               {open.map((t) => {
-                const d = FOREX_INSTRUMENTS.find((i) => i.symbol === t.symbol)?.displayDecimals ?? 5;
+                const d = FOREX_INSTRUMENTS.find((i) => i.symbol === t.symbol)?.displayDecimals ?? (t.contract ? Math.max(2, String(t.entry).split(".")[1]?.length ?? 2) : 5);
                 return (
                   <tr key={t.id}>
                     <Td className="font-medium">{t.symbol}</Td>
                     <Td><Badge tone={t.direction === "long" ? "bull" : "bear"}>{t.direction}</Badge></Td>
-                    <Td className="num">{t.lots}</Td>
+                    <Td className="num">{t.contract ? `${t.contract.stake} ×${t.contract.multiplier}` : t.lots}</Td>
                     <Td className="num">{formatPrice(t.entry, d)}</Td>
                     <Td className="num">{formatPrice(t.stop, d)}</Td>
-                    <Td className="num">{money(profile, t.riskAmount)}</Td>
+                    <Td className="num">{money(profile, t.riskAmount)}{t.contract && <span className="block text-[10px] text-faint">worst {money(profile, t.contract.worstCase)}</span>}</Td>
                     <Td>
                       <span className="flex gap-1">
                         <input value={exits[t.id] ?? ""} onChange={(e) => setExits((x) => ({ ...x, [t.id]: e.target.value }))} placeholder="exit" className="num w-20 rounded border border-line bg-navy-950 px-1.5 py-0.5 text-xs outline-none" />
+                        {t.contract && <input value={pnls[t.id] ?? ""} onChange={(e) => setPnls((x) => ({ ...x, [t.id]: e.target.value }))} placeholder="P/L (opt.)" title="Actual result from your Deriv statement, if you have it" className="num w-20 rounded border border-line bg-navy-950 px-1.5 py-0.5 text-xs outline-none" />}
                         <button onClick={() => void closeIt(t.id)} className="text-xs text-accent">Close</button>
                       </span>
                     </Td>
@@ -281,12 +286,12 @@ export default function RiskPage() {
         </Card>
         <Card title="Recently closed" padded={false}>
           {recent.length ? (
-            <Table head={["Pair", "Side", "Lots", "Exit", "P&L"]}>
+            <Table head={["Instrument", "Side", "Size", "Exit", "P&L"]}>
               {recent.map((t) => (
                 <tr key={t.id}>
                   <Td className="font-medium">{t.symbol}</Td>
                   <Td className="text-muted">{t.direction}</Td>
-                  <Td className="num">{t.lots}</Td>
+                  <Td className="num">{t.contract ? `${t.contract.stake} ×${t.contract.multiplier}` : t.lots}</Td>
                   <Td className="num">{t.exit !== null ? formatPrice(t.exit, FOREX_INSTRUMENTS.find((i) => i.symbol === t.symbol)?.displayDecimals ?? 5) : "—"}</Td>
                   <Td className={clsx("num", (t.pnl ?? 0) >= 0 ? "text-bull" : "text-bear")}>{t.pnl !== null ? money(profile, t.pnl) : "—"}</Td>
                 </tr>
@@ -297,7 +302,7 @@ export default function RiskPage() {
           )}
         </Card>
       </div>
-      <p className="mt-3 text-[11px] text-faint">Analysis only: log trades you placed yourself so the daily, weekly, cooldown and streak limits reflect reality. Prices shown with {decimals} decimals for {symbol}.</p>
+      <p className="mt-3 text-[11px] text-faint">Analysis only: log trades you placed yourself so the daily, weekly, cooldown and streak limits reflect reality.{market === "forex" ? ` Prices shown with ${decimals} decimals for ${symbol}.` : " For synthetic trades you can enter the actual P/L from your Deriv statement when closing."}</p>
     </>
   );
 }

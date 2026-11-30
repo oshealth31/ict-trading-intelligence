@@ -113,6 +113,10 @@ export interface MarketDataProvider {
   /** Called when ticks missed during a disconnect could not all be recovered. */
   onTickGap(listener: (g: TickStreamGap) => void): () => void;
   tickHealth(): TickSubscriptionHealth[];
+  /** Multiplier contract terms for an index (contracts_for); null if not offered. */
+  getMultiplierSpec?(symbol: string): Promise<MultiplierContractSpec | null>;
+  /** Price a contract without buying it (public proposal). */
+  previewContract?(params: Record<string, unknown>): Promise<Record<string, unknown>>;
   subscribeTicks(symbol: string, onTick: (t: Tick) => void): () => void;
   onStatus(listener: (s: FeedStatus) => void): () => void;
   close(): void;
@@ -167,4 +171,15 @@ export interface TickSubscriptionHealth {
   resubscribes: number;
   backfilledTicks: number;
   lastGap: TickStreamGap | null;
+}
+
+export interface MultiplierContractSpec {
+  symbol: string;
+  multipliers: number[];
+  minStake: number;
+  maxStake: number;
+  /** Deal cancellation periods offered, e.g. ["5m", "60m"]. */
+  cancellation: string[];
+  /** Which directions are offered. */
+  types: Array<"MULTUP" | "MULTDOWN">;
 }

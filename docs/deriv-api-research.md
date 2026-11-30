@@ -155,3 +155,34 @@ The nine synthetic strategies (chosen 30 Nov 2026) and the rules around them are
 - **Boom/Crash direction rule (approved 30 Nov 2026):** every strategy, not just post-spike structure, may only sell on Boom and only buy on Crash. Trading towards the next spike would mean predicting its timing; a setup the other way becomes No trade with that reason.
 - **Stop buffers:** 1.5× ATR on Boom/Crash, 1× on Jump, 0.3× on Step, 0.2× elsewhere. Contract-level buffers follow in Stage F.
 - **Backtests:** synthetic backtests run the family's strategies with the same engine and strategy settings as live analysis.
+
+# Deriv Stage F — Contract-specific risk with sudden-move buffers
+
+## Deriv's multiplier rules (verified 30 Nov 2026)
+
+Deriv's documentation: profit/loss = stake × multiplier × price change − commission; the commission is charged on opening and varies by asset; a stop loss closes the contract once the loss reaches the set amount; the stop out closes it when the loss reaches the stake, so the loss never exceeds the stake.
+
+Checked against Deriv's own read-only quote (public `proposal`, never bought):
+
+| Index, contract | Stake × multiplier | Commission | Stop loss −3 at | Stop out at | Take profit +6 at |
+|---|---|---|---|---|---|
+| Volatility 75, Up | 10 × 100 | 0.29 | 41,974.64 (−3.00 by our formula) | 41,680.02 (−10.00) | 42,353.44 (+6.00) |
+| Boom 1000, Down | 10 × 100 | 0.09 | 15,792.87 (−3.00) | 15,887.35 (−9.00: 90% of stake) | — |
+
+The request field is `underlying_symbol` (`symbol` is rejected). Stop-loss limits come back in `validation_params`.
+
+## How sizing works
+
+- **Terms:** multipliers and stake limits from `contracts_for`, the commission rate and stop-out level from a read-only quote. Cached for 6 hours per index and direction. Without terms there is no sizing.
+- **Stake:** chosen so the loss at the stop equals your planned risk: stake = risk ÷ (multiplier × (stop distance % + commission rate)). This is checked for every multiplier Deriv offers, and the highest that passes every check is picked (smallest stake, so the smallest worst case).
+- **Checks:**
+  - the stake is within Deriv's limits;
+  - the stop is inside the stop out;
+  - the stop sits at most 80% of the way to the stop out (50% on Boom/Crash and Jump: the **sudden-move buffer**);
+  - the worst case (the full stake) is within your per-trade cap;
+  - the commission alone does not reach the stop.
+- **Limits:** on Boom/Crash and Jump, your daily and weekly limits count the full stake, because a spike can pass the stop.
+- **Deriv's quote:** the chosen contract is priced by Deriv itself. The stop distance and commission it returns are shown next to the plan.
+- **Opening price:** multipliers open at the current price (no limit order), so the app says to open only when price is at the entry zone.
+- **Recommendations:** contract details appear only with a recommendation (validated strategy plus confirmed setup). Study-only setups don't show a stake.
+- **Logging:** synthetic trades are logged with stake and multiplier (migration 009 stores the contract). On closing you give an exit price (P/L calculated, capped at the stake) or the actual P/L from your Deriv statement.

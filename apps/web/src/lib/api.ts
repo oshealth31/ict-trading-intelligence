@@ -134,6 +134,33 @@ export interface TradeRow {
   pnl: number | null;
   openedAt: number;
   closedAt: number | null;
+  market?: "forex" | "deriv";
+  /** Synthetic trades: the multiplier contract (lots holds the stake). */
+  contract?: { type: "MULTUP" | "MULTDOWN"; multiplier: number; stake: number; commission: number; worstCase: number } | null;
+}
+
+export interface MultiplierOption {
+  multiplier: number;
+  stake: number;
+  commission: number;
+  stopLossAmount: number;
+  takeProfitAmount: number | null;
+  worstCase: number;
+  stopFraction: number;
+  ok: boolean;
+  reason: string;
+}
+
+export interface SyntheticSizeResponse {
+  market: "deriv";
+  family: string | null;
+  currency: string;
+  riskAmount: number;
+  maxWorstCase: number;
+  sizing: { contractType: "MULTUP" | "MULTDOWN"; options: MultiplierOption[]; chosen: MultiplierOption | null; notes: string[] };
+  quote: { at: number; spot: number; commission: number; stopLossPrice: number | null; takeProfitPrice: number | null; stopOutPrice: number | null; stopDistance: { deriv: number | null; plan: number } } | null;
+  evaluation: RiskEvaluation;
+  notes: string[];
 }
 
 /** All calls go through the web origin (/api → API server). */
@@ -271,7 +298,9 @@ export const api = {
   riskStatus: () => get<{ profile: RiskProfile; summary: RiskSummary; open: TradeRow[]; recent: TradeRow[] }>("/risk/status"),
   riskSize: (b: { symbol: string; entry: number; stop: number; target?: number | null; riskPct?: number }) => post<{ size: SizeResult; evaluation: RiskEvaluation; profile: RiskProfile; ratesUsed: Record<string, number> }>("/risk/size", b),
   logTrade: (b: { symbol: string; direction: "long" | "short"; lots: number; entry: number; stop: number; target?: number | null }) => post<TradeRow>("/trades", b),
-  closeTrade: (id: string, exit: number) => post<TradeRow>(`/trades/${id}/close`, { exit }),
+  closeTrade: (id: string, exit: number, pnl?: number | null) => post<TradeRow>(`/trades/${id}/close`, pnl === undefined || pnl === null ? { exit } : { exit, pnl }),
+  riskSizeSynthetic: (b: { symbol: string; entry: number; stop: number; target?: number | null; riskPct?: number }) => post<SyntheticSizeResponse>("/risk/size", b),
+  logSyntheticTrade: (b: { symbol: string; direction: "long" | "short"; stake: number; multiplier: number; entry: number; stop: number; target?: number | null; commission?: number }) => post<TradeRow>("/trades", b),
   calendar: (from: number, to: number, currencies: string[], impact: Impact) => get<CalendarResponse>(`/calendar?from=${from}&to=${to}&currency=${currencies.join(",")}&impact=${impact}`),
   saveBlackout: (rules: BlackoutRules) => send<BlackoutRules>("PUT", "/calendar/blackout", rules),
   addEvent: (e: { title: string; currency: string; impact: Impact; time: number; previous?: string; forecast?: string; actual?: string; sourceUrl?: string; note?: string }) => post<{ id: string }>("/calendar/events", e),

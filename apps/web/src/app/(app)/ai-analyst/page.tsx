@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bot, ImageUp, Send, TriangleAlert, User } from "lucide-react";
 import { analyze, multiTimeframe } from "@ict/ict-engine";
-import { MODELS, NO_TRADE_MESSAGE, type ModelResult } from "@ict/ict-models";
+import { MODELS, NO_TRADE_MESSAGE, strategiesFor, type ModelResult } from "@ict/ict-models";
 import { buildFacts, engineSummary, type ScreenshotReading } from "@ict/ai-analyst";
 import type { DiscoveredInstrument } from "@ict/market-data";
 import { useMarket } from "@/lib/market-context";
@@ -112,9 +112,11 @@ function demoSheet(market: "forex" | "deriv", name: string, price: number, decim
   const tfs = ["M", "W", "D", "4H", "1H", "15M", "5M"];
   const analyses = Object.fromEntries(tfs.map((tf) => [tf, analyze({ bars: series(tf), timeframe: tf })]));
   const mtf = multiTimeframe(Object.values(analyses));
-  const setups = MODELS.map((m) => {
+  const family = market === "deriv" ? (/boom|crash/i.test(name) ? "boom-crash" : /jump/i.test(name) ? "jump" : /step/i.test(name) ? "step" : "volatility") : null;
+  const models = market === "deriv" ? strategiesFor(family).applicable.map((s) => s.model) : MODELS;
+  const setups = models.map((m) => {
     const tf = m.entryTimeframe === "15M" ? "15M" : "5M";
-    return m.evaluate({ market, entry: analyses[tf]!, entryBars: series(tf), context: analyses["1H"]!, mtf });
+    return m.evaluate({ market, entry: analyses[tf]!, entryBars: series(tf), context: analyses["1H"]!, mtf, synthetic: family ? { symbol: name.toUpperCase(), family } : undefined });
   });
   return buildFacts({ symbol: name, instrument: name, market, decimals, mtf, analyses: ["D", "4H", "1H", "15M", "5M"].map((tf) => analyses[tf]!), lastClose: series("5M").at(-1)!.close, setups });
 }

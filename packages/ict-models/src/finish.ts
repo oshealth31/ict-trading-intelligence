@@ -18,7 +18,6 @@ export function finish(
   const life = status === "Confirmed setup" ? lifecycle(plan, confirmedAt, input.entryBars) : ({ state: "pending" } as const);
   status = deriveStatus(conditions, life);
   const showPlan = status !== "No trade" && status !== "Waiting for setup" && status !== "Potential setup";
-  if (input.market === "deriv") notes.push("Not validated on synthetic indices. Synthetic-specific strategies come in Deriv Stage E.");
   return {
     modelId: def.id,
     modelName: def.name,

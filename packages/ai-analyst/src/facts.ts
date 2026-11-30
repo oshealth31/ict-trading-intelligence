@@ -90,7 +90,9 @@ export function buildFacts(input: FactInput): FactSheet {
       parts.push(`Plan: entry ${fp(s.plan.entry.low)}–${fp(s.plan.entry.high)} (refined ${fp(s.plan.entry.refined)}), stop ${fp(s.plan.stop)}, targets ${s.plan.targets.map((t) => `${fp(t.price)} (${t.label})`).join(", ")}, R:R ${s.plan.rr ?? "n/a"}.`);
       if (s.plan.rr !== null) numbers.add(s.plan.rr);
     }
-    parts.push("Not statistically validated.");
+    const gate = (s as { recommendation?: { allowed: boolean; reason: string } }).recommendation;
+    if (gate) parts.push(gate.allowed ? `Recommendation allowed: ${gate.reason}` : `No recommendation: ${gate.reason}`);
+    else parts.push(s.statisticallyValidated ? "Validated by its own backtest on this instrument (past data only)." : "Not statistically validated.");
     add(`model-${s.modelId}`, parts.join(" "));
   }
 

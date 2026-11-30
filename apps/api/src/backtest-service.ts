@@ -1,7 +1,8 @@
 import { buildReport, replay, REPLAY_TIMEFRAMES, type ReplayTf } from "@ict/backtest";
 import type { Bar } from "@ict/ict-engine";
 import type { MarketDataProvider } from "@ict/market-data";
-import type { ModelId } from "@ict/ict-models";
+import { syntheticEngineParams, type Bar as EngineBar, type EngineParams } from "@ict/ict-engine";
+import { syntheticModelConfig, type ModelId } from "@ict/ict-models";
 import type { BacktestRun, Store } from "./db";
 
 export interface BacktestParams {
@@ -12,6 +13,8 @@ export interface BacktestParams {
   costPrice: number;
   /** As entered, for display. */
   costLabel: string;
+  /** Synthetic family, so the replay uses the same settings as live analysis. */
+  family?: string | null;
 }
 
 export const MIN_BARS = 500;
@@ -73,10 +76,16 @@ export function createBacktestService(deps: BacktestServiceDeps) {
     const from = bars["5M"][Math.min(WARMUP, bars["5M"].length - 1)]!.time + SECONDS["5M"];
     await deps.store.updateBacktest(run.id, { status: "running", progress: 0.02 });
     let lastSaved = 0;
+    // Synthetics: the family's engine and strategy settings, exactly as live.
+    const synth = run.market === "deriv";
+    const engineParams = synth ? (Object.fromEntries(REPLAY_TIMEFRAMES.map((tf) => [tf, syntheticEngineParams(p.family ?? null, bars[tf] as EngineBar[], decimals).params])) as Partial<Record<ReplayTf, Partial<EngineParams>>>) : undefined;
     const result = await replay({
       market: run.market,
       bars,
       models: p.models,
+      engineParams,
+      modelConfig: synth ? syntheticModelConfig(p.family ?? null) : undefined,
+      synthetic: synth ? { symbol: run.apiSymbol, family: p.family ?? null } : undefined,
       from,
       rules: { costPrice: p.costPrice },
       progressEvery: 10,

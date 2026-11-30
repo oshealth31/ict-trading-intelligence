@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import { analyze, multiTimeframe } from "@ict/ict-engine";
-import { MODELS, toDerivStatus, type ModelResult } from "@ict/ict-models";
+import { MODELS, strategiesFor, toDerivStatus, type ModelResult } from "@ict/ict-models";
 import type { DiscoveredInstrument } from "@ict/market-data";
 import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
@@ -26,7 +26,7 @@ function StatusFilter({ statuses, value, onChange, counts }: { statuses: readonl
   );
 }
 
-function Results({ results, instrument, decimals, demo }: { results: Array<ModelResult & { derivStatus?: string }>; instrument: string; decimals: number; demo?: boolean }) {
+function Results({ results, instrument, decimals, demo, excluded }: { results: Array<ModelResult & { derivStatus?: string }>; instrument: string; decimals: number; demo?: boolean; excluded?: Array<{ modelId: string; modelName: string; reason: string }> }) {
   const { market, features } = useMarket();
   const [status, setStatus] = useState("All");
   const shown = (r: ModelResult & { derivStatus?: string }) => (market === "deriv" ? (r.derivStatus ?? toDerivStatus(r.status)) : r.status);
@@ -37,6 +37,11 @@ function Results({ results, instrument, decimals, demo }: { results: Array<Model
       <StatusFilter statuses={features.statuses} value={status} onChange={setStatus} counts={counts} />
       <div className="space-y-3">
         {list.map((r) => <ModelCard key={r.modelId} r={r} instrument={instrument} decimals={decimals} demo={demo} derivStatus={market === "deriv" ? shown(r) : undefined} />)}
+        {excluded && excluded.length > 0 && (
+          <p className="px-1 text-[11px] text-faint">
+            Not used on this family: {excluded.map((e) => `${e.modelName} (${e.reason})`).join("; ")}
+          </p>
+        )}
         {list.length === 0 && <p className="rounded-xl border border-line px-4 py-8 text-center text-[13px] text-muted">No models with status “{status}”.</p>}
       </div>
     </>
@@ -47,7 +52,7 @@ function LiveSignals() {
   const { market } = useMarket();
   const [list, setList] = useState<DiscoveredInstrument[]>([]);
   const [symbol, setSymbol] = useState("");
-  const [data, setData] = useState<{ results: Array<ModelResult & { derivStatus?: string }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> } | null>(null);
+  const [data, setData] = useState<{ results: Array<ModelResult & { derivStatus?: string }>; excluded?: Array<{ modelId: string; modelName: string; reason: string }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -87,12 +92,12 @@ function LiveSignals() {
           <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="max-w-60 rounded-md border border-line bg-navy-950 px-2 py-1.5 outline-none">
             {list.map((i) => <option key={i.apiSymbol} value={i.apiSymbol}>{i.name}</option>)}
           </select>
-          <span className="text-xs text-muted">All seven models, re-evaluated every minute on closed bars.</span>
+          <span className="text-xs text-muted">{market === "deriv" ? "The strategies for this index's family" : "All seven models"}, re-evaluated every minute on closed bars.</span>
           <span className="ml-auto">{data && <ProvenanceTag p={data.stale ? "stale" : "historical"} />}</span>
         </div>
         {data && data.missing.length > 0 && <p className="border-t border-line px-4 py-2 text-xs text-gold">Missing timeframes: {data.missing.map((m) => m.timeframe).join(", ")}.</p>}
       </Card>
-      {error ? <Card><p className="text-[13px] text-bear">{error}</p></Card> : !data ? <Card><p className="text-[13px] text-muted">Evaluating models…</p></Card> : <Results results={data.results} instrument={inst?.name ?? symbol} decimals={inst?.decimals ?? 5} />}
+      {error ? <Card><p className="text-[13px] text-bear">{error}</p></Card> : !data ? <Card><p className="text-[13px] text-muted">Evaluating models…</p></Card> : <Results results={data.results} excluded={data.excluded} instrument={inst?.name ?? symbol} decimals={inst?.decimals ?? 5} />}
     </>
   );
 }
@@ -110,9 +115,11 @@ function DemoSignals() {
     const tfs = ["M", "W", "D", "4H", "1H", "15M", "5M"];
     const analyses = Object.fromEntries(tfs.map((tf) => [tf, analyze({ bars: series(tf), timeframe: tf })]));
     const mtf = multiTimeframe(Object.values(analyses));
-    return MODELS.map((m) => {
+    const family = market === "deriv" ? (/boom|crash/i.test(inst.name) ? "boom-crash" : /jump/i.test(inst.name) ? "jump" : /step/i.test(inst.name) ? "step" : "volatility") : null;
+    const models = market === "deriv" ? strategiesFor(family).applicable.map((s) => s.model) : MODELS;
+    return models.map((m) => {
       const tf = m.entryTimeframe === "15M" ? "15M" : "5M";
-      return m.evaluate({ market, entry: analyses[tf]!, entryBars: series(tf), context: analyses["1H"]!, mtf });
+      return m.evaluate({ market, entry: analyses[tf]!, entryBars: series(tf), context: analyses["1H"]!, mtf, synthetic: family ? { symbol: inst.name.toUpperCase(), family } : undefined });
     });
   }, [inst.name, inst.price, inst.decimals, market]);
 

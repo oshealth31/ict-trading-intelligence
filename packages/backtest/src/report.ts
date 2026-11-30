@@ -1,4 +1,4 @@
-import { MODELS } from "@ict/ict-models";
+import { ALL_MODELS } from "@ict/ict-models";
 import { equityCurve, groupStats, stats, validate, type Stats, type Validation } from "./metrics";
 import type { ReplayResult } from "./replay";
 import type { Outcome, SimTrade } from "./simulate";
@@ -33,7 +33,7 @@ export function buildReport(result: ReplayResult, modelIds: string[]): BacktestR
     outcomes,
     byModel: modelIds.map((id) => {
       const mine = done.filter((t) => t.modelId === id);
-      return { modelId: id, modelName: MODELS.find((m) => m.id === id)?.name ?? id, confirmedSetups: result.confirmedSetups[id] ?? 0, stats: stats(mine), validation: validate(mine) };
+      return { modelId: id, modelName: ALL_MODELS.find((m) => m.id === id)?.name ?? id, confirmedSetups: result.confirmedSetups[id] ?? 0, stats: stats(mine), validation: validate(mine) };
     }),
     bySession: groupStats(done, (t) => t.session),
     byDirection: groupStats(done, (t) => (t.direction === "bullish" ? "Long" : "Short")),

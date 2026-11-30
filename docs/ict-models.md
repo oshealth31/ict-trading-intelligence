@@ -1,6 +1,6 @@
 # ICT trading models (Stage 5)
 
-Generated from `packages/ict-models` (run `pnpm --filter @ict/ict-models docs`). Each model is a checklist over the engine's detections. **None has been statistically validated yet** (backtesting arrives in Stage 9), so a confirmed setup means the conditions were met, not that the model is profitable.
+Generated from `packages/ict-models` (run `pnpm --filter @ict/ict-models docs`). Each model is a checklist over the engine's detections. A model counts as statistically validated on an instrument only when that instrument's own backtest validates it (Stage 9); a confirmed setup means the conditions were met, not that the model is profitable.
 
 ## How status is decided
 
@@ -165,3 +165,120 @@ Markets: forex, deriv · entry timeframe 5M · confirmation 5M
 **Targets:** Nearest untouched opposing liquidity (context, then entry timeframe), then the higher-timeframe draw on liquidity; R multiples only when no pool exists.
 
 **Invalidation:** A close beyond the sweep extreme, or the entry array being filled through before entry.
+
+# Synthetic strategy library (Deriv Stage E)
+
+Nine strategies for Deriv synthetic indices. Seven may issue a recommendation on an index only after their own backtest on that index validates them; results never transfer between indices. ICT 2022 and Silver Bullet (UTC window) are evaluated only: shown and backtested, never recommended. Spike-driven patterns are never used as evidence, and nothing predicts when a spike or jump will happen.
+
+| Strategy | Role | Families |
+| --- | --- | --- |
+| Structure continuation | May recommend once validated | All |
+| Liquidity Sweep + MSS | May recommend once validated | All |
+| Displacement + FVG | May recommend once validated | volatility, volatility-1s, step, range-break, daily-trend, forex-basket, commodity-basket, jump |
+| Order-block retest | May recommend once validated | All |
+| ICT Optimal Trade Entry | May recommend once validated | All |
+| ICT Unicorn Model | May recommend once validated | volatility, volatility-1s, step, range-break, daily-trend, forex-basket, commodity-basket |
+| Post-spike structure | May recommend once validated | boom-crash, jump |
+| ICT 2022 Mentorship Model | Evaluated only | All |
+| Silver Bullet (UTC window) | Evaluated only | All |
+
+Stop buffers: Boom/Crash 1.5 × ATR, Jump 1 × ATR, Step 0.3 × ATR, others 0.2 × ATR (ATR is the median-range measure on Boom/Crash and Jump). Minimum R:R 2.
+
+## Structure continuation
+
+In an established trend, a break of structure in the trend direction leaves an FVG or order block; the entry is a pullback into it.
+
+Synthetic only · entry timeframe 5M · may recommend once validated
+
+**Conditions (in order)**
+
+1. Higher-timeframe bias is bullish or bearish
+2. A break of structure in the bias direction (not spike-driven)
+3. The break came with displacement
+4. An unfilled FVG or active order block from that leg gives the entry
+5. Reward-to-risk meets your minimum
+
+**Stop:** Beyond the protected swing (the leg's start) plus the family's ATR buffer.
+
+**Targets:** Nearest untouched liquidity in the trend direction, then the higher-timeframe draw; R multiples only when no level exists.
+
+**Invalidation:** A close beyond the protected swing the break started from.
+
+## Displacement + FVG
+
+A displacement candle in the bias direction leaves a fair value gap; the entry is the gap's midpoint (CE).
+
+Synthetic only · entry timeframe 5M · may recommend once validated
+
+**Conditions (in order)**
+
+1. Higher-timeframe bias is bullish or bearish
+2. A displacement candle in the bias direction (not spike-driven)
+3. It left a fair value gap that is still unfilled
+4. Reward-to-risk meets your minimum
+
+**Stop:** Beyond the displacement candle's far extreme plus the family's ATR buffer.
+
+**Targets:** Nearest untouched liquidity in the bias direction, then the higher-timeframe draw.
+
+**Invalidation:** The gap is filled through, or price closes beyond the displacement candle's far extreme.
+
+## Order-block retest
+
+An order block proven by a break in the bias direction is retested; the entry is its mean threshold.
+
+Synthetic only · entry timeframe 5M · may recommend once validated
+
+**Conditions (in order)**
+
+1. Higher-timeframe bias is bullish or bearish
+2. An order block in the bias direction, proven by a break (not spike-driven)
+3. The block is still active (not closed through)
+4. Reward-to-risk meets your minimum
+
+**Stop:** Beyond the far side of the block plus the family's ATR buffer.
+
+**Targets:** Nearest untouched liquidity in the bias direction, then the higher-timeframe draw.
+
+**Invalidation:** A close through the far side of the block (it becomes a breaker).
+
+## Post-spike structure
+
+After a sudden move (spike or jump) has happened, wait for structure to shift and trade the entry it leaves. On Boom indices only sells, on Crash only buys: trading towards the next spike would mean predicting its timing, which this system never does.
+
+Synthetic only · entry timeframe 5M · may recommend once validated
+
+**Conditions (in order)**
+
+1. A sudden move (spike or jump) has already happened
+2. Direction allowed for this index (Boom: sell only; Crash: buy only; Jump: the shift's direction)
+3. A structure shift after the spike that is not itself spike-driven
+4. An unfilled FVG or active order block formed after the spike
+5. Reward-to-risk meets your minimum, with the stop widened for sudden-move risk
+
+**Stop:** Beyond the extreme reached since the spike plus a wide ATR buffer, because a single spike can jump any stop.
+
+**Targets:** Nearest untouched liquidity in the trade direction; R multiples only when no level exists.
+
+**Invalidation:** A new spike or a close beyond the post-spike extreme.
+
+## Silver Bullet (UTC window)
+
+The Silver Bullet sequence (sweep, displacement shift, FVG) inside a fixed 15:00–16:00 UTC hour. Synthetic indices have no sessions, so the hour has no special meaning: this is evaluated only, to see whether the pattern behaves any differently.
+
+Synthetic only · entry timeframe 5M · evaluated only
+
+**Conditions (in order)**
+
+1. Inside (or just after) the 15:00–16:00 UTC window
+2. Higher-timeframe bias defined
+3. Liquidity swept from up to 60 minutes before the window
+4. Displacement shift inside the window
+5. FVG formed inside the window, still unfilled
+6. Reward-to-risk meets your minimum
+
+**Stop:** Beyond the sweep extreme plus the family's ATR buffer.
+
+**Targets:** Nearest opposing liquidity, then the draw on liquidity.
+
+**Invalidation:** The window closes without an FVG, or price closes beyond the sweep extreme.

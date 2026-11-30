@@ -134,3 +134,24 @@ Spike-driven patterns stay visible on the chart with an explanation, but the set
 - **Repeatable:** random placements are seeded per symbol and timeframe, so a run can be repeated.
 - **Caching:** results are kept for 6 hours and apply only to that instrument and timeframe.
 - **Sanity check:** on a pure random walk, all five concepts come out "no measurable difference" (every 95% range crosses zero). A concept built to work is detected as "differs from random".
+
+# Deriv Stage E — Per-family strategy engine
+
+The nine synthetic strategies (chosen 30 Nov 2026) and the rules around them are generated into `docs/ict-models.md` from the strategy code. In short:
+
+| Strategy | Role | Families |
+|---|---|---|
+| Structure continuation | May recommend once validated | All |
+| Liquidity Sweep + MSS | May recommend once validated | All |
+| Displacement + FVG | May recommend once validated | All except Boom/Crash |
+| Order-block retest | May recommend once validated | All |
+| OTE retracement | May recommend once validated | All |
+| Unicorn | May recommend once validated | All except Boom/Crash and Jump |
+| Post-spike structure | May recommend once validated | Boom/Crash and Jump |
+| ICT 2022 Model | Evaluated only | All |
+| Silver Bullet (15:00–16:00 UTC) | Evaluated only | All |
+
+- **Recommendation gate** (API, alerts and AI analyst alike): a recommendation needs a confirmed setup **and** a strategy validated by its own backtest on that index, and never comes from an evaluated-only strategy. Otherwise the setup is labelled "study only" with the reason, and no BUY/SELL wording is used.
+- **Post-spike structure:** on Boom it only sells and on Crash it only buys. Trading towards the next spike would mean predicting its timing.
+- **Stop buffers:** 1.5× ATR on Boom/Crash, 1× on Jump, 0.3× on Step, 0.2× elsewhere. Contract-level buffers follow in Stage F.
+- **Backtests:** synthetic backtests run the family's strategies with the same engine and strategy settings as live analysis.

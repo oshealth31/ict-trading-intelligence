@@ -288,9 +288,10 @@ describe("all models", () => {
     expect(toDerivStatus("No trade")).toBe("No trade");
   });
 
-  it("adds a not-validated note on synthetic indices", () => {
+  it("leaves validation status to the API (no placeholder note on synthetics)", () => {
     const r = sweepMss.evaluate(input({ bars: bars60, dets: [], market: "deriv" }));
-    expect(r.notes.join(" ")).toMatch(/Not validated on synthetic/);
+    expect(r.statisticallyValidated).toBe(false);
+    expect(r.notes.join(" ")).not.toMatch(/Stage E/);
   });
 
   it("uses analyses that are internally consistent", () => {

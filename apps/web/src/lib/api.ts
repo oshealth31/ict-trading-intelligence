@@ -253,7 +253,15 @@ export const api = {
   analysis: (symbol: string, tf: string, count = 300) =>
     get<{ series: CandlesResponse; analysis: Analysis; market: string; notes: string[]; conceptValidation?: ConceptValidationResponse | null }>(`/analysis?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),
   mtf: (symbol: string) => get<{ mtf: MultiTimeframe; missing: Array<{ timeframe: string }>; stale: boolean }>(`/analysis/mtf?symbol=${encodeURIComponent(symbol)}`),
-  setups: (symbol: string) => get<{ results: Array<ModelResult & { derivStatus?: string; validation?: { verdict: Verdict; reason: string; trades: number; runId: string | null; updatedAt: number } | null }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> }>(`/setups?symbol=${encodeURIComponent(symbol)}`),
+  setups: (symbol: string) =>
+    get<{
+      results: Array<ModelResult & { derivStatus?: string; role?: "recommend" | "evaluate-only"; recommendation?: { allowed: boolean; reason: string }; validation?: { verdict: Verdict; reason: string; trades: number; runId: string | null; updatedAt: number } | null }>;
+      family?: string | null;
+      excluded?: Array<{ modelId: string; modelName: string; reason: string }>;
+      asOf: number | null;
+      stale: boolean;
+      missing: Array<{ timeframe: string }>;
+    }>(`/setups?symbol=${encodeURIComponent(symbol)}`),
   ticks: (symbol: string, count = 500) => get<{ ticks: Tick[] }>(`/ticks?symbol=${encodeURIComponent(symbol)}&count=${count}`),
   aiStatus: () => get<{ configured: boolean; model: string | null }>("/ai/status"),
   aiAsk: (symbol: string, question: string, history: Array<{ role: "user" | "assistant"; text: string }>) => post<AnalystAnswer & { asOf: number | null; stale: boolean; provenance: string }>("/ai/ask", { symbol, question, history }),

@@ -24,7 +24,22 @@ function Field({ label, value, tone }: { label: string; value: string | null; to
   );
 }
 
-export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: ModelResult & { risk?: unknown; validation?: { verdict: string; reason: string; trades: number } | null }; instrument: string; decimals: number; demo?: boolean; derivStatus?: string }) {
+export function ModelCard({
+  r,
+  instrument,
+  decimals,
+  demo,
+  derivStatus,
+}: {
+  r: ModelResult & { risk?: unknown; validation?: { verdict: string; reason: string; trades: number } | null; role?: "recommend" | "evaluate-only"; recommendation?: { allowed: boolean; reason: string } };
+  instrument: string;
+  decimals: number;
+  demo?: boolean;
+  derivStatus?: string;
+}) {
+  // Synthetics: BUY/SELL only when the strategy is validated on this index and the setup is confirmed.
+  const synthetic = derivStatus !== undefined;
+  const recommended = !synthetic || !!r.recommendation?.allowed;
   const risk = r.risk as { lots?: number; riskAmount?: number; riskPct?: number; note?: string } | undefined;
   const noTrade = r.status === "No trade";
   const [open, setOpen] = useState(!noTrade && r.status !== "Waiting for setup");
@@ -34,8 +49,13 @@ export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: M
     <article className="rounded-xl border border-line bg-navy-900/80">
       <button onClick={() => setOpen((o) => !o)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left">
         <span className="font-semibold">{r.modelName}</span>
+        {r.role === "evaluate-only" && <Badge>Evaluated only</Badge>}
         {r.direction && !noTrade && (["Confirmed setup", "Active trade", "Target reached", "Stop loss reached"].includes(r.status) ? (
-          <Badge tone={r.direction === "bullish" ? "bull" : "bear"}>{r.direction === "bullish" ? "BUY" : "SELL"}</Badge>
+          recommended ? (
+            <Badge tone={r.direction === "bullish" ? "bull" : "bear"}>{r.direction === "bullish" ? "BUY" : "SELL"}</Badge>
+          ) : (
+            <span className="text-xs text-faint">{r.direction} setup · study only</span>
+          )
         ) : (
           <span className="text-xs text-faint">bias: {r.direction}</span>
         ))}
@@ -45,7 +65,10 @@ export function ModelCard({ r, instrument, decimals, demo, derivStatus }: { r: M
           <ChevronDown className={clsx("h-4 w-4 text-faint transition-transform", open && "rotate-180")} />
         </span>
       </button>
-      {!demo && (
+      {!demo && synthetic && r.recommendation && (
+        <div className={clsx("-mt-1 px-4 pb-2 text-[11px]", r.recommendation.allowed ? "text-bull" : "text-faint")}>{r.recommendation.reason}</div>
+      )}
+      {!demo && !synthetic && (
         <div className="-mt-1 px-4 pb-2 text-[11px]" title={r.validation?.reason ?? "Run a backtest on this instrument to measure the model."}>
           {r.statisticallyValidated ? (
             <span className="text-bull">Validated by backtest on this instrument ({r.validation?.trades} trades) · past results only</span>

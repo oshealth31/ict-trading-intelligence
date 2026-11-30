@@ -1,9 +1,9 @@
-import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar, type MultiTimeframe } from "@ict/ict-engine";
-import { MODELS, type ModelId, type ModelResult } from "@ict/ict-models";
+import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar, type EngineParams, type MultiTimeframe } from "@ict/ict-engine";
+import { ALL_MODELS, type ModelConfig, type ModelId, type ModelResult } from "@ict/ict-models";
 import { dailyToMonthly, dailyToWeekly } from "@ict/market-data";
 import { DEFAULT_RULES, stepTrade, type SimRules, type SimTrade } from "./simulate";
 
-export const BACKTEST_ENGINE_VERSION = "0.9.0";
+export const BACKTEST_ENGINE_VERSION = "0.10.0";
 
 /** Timeframes the replay reads. W and M are built from D as of each moment. */
 export const REPLAY_TIMEFRAMES = ["5M", "15M", "1H", "4H", "D"] as const;
@@ -22,6 +22,12 @@ export interface ReplayInput {
   rules?: Partial<SimRules>;
   /** Bars per analysis window, as in live analysis. */
   window?: number;
+  /** Engine settings per timeframe (synthetic family settings), as in live analysis. */
+  engineParams?: Partial<Record<ReplayTf, Partial<EngineParams>>>;
+  /** Strategy settings shared by every model (e.g. a family's stop buffer). */
+  modelConfig?: Partial<ModelConfig>;
+  /** Synthetic index being replayed (symbol and family). */
+  synthetic?: { symbol: string; family: string | null };
   /** Called every `progressEvery` steps; awaiting it lets a server stay responsive. */
   onProgress?: (done: number, total: number) => void | Promise<void>;
   progressEvery?: number;
@@ -54,7 +60,7 @@ function closedCount(bars: Bar[], seconds: number, t: number, from: number): num
 export async function replay(input: ReplayInput): Promise<ReplayResult> {
   const rules: SimRules = { ...DEFAULT_RULES, sessions: input.market === "forex" ? "forex" : "utc-blocks", ...input.rules };
   const W = input.window ?? 300;
-  const models = MODELS.filter((m) => input.models.includes(m.id));
+  const models = ALL_MODELS.filter((m) => input.models.includes(m.id));
   const base = input.bars["5M"];
   const keyConv = input.market === "forex" ? "forex-ny-17" : "utc";
 
@@ -97,7 +103,7 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
       idx[tf] = n;
       if (n === 0) continue;
       if (tf === "1H") keys = keyLevels(input.bars["1H"].slice(Math.max(0, n - 24 * 21), n), keyConv, 3600, "key");
-      cache[tf] = analyze({ bars: input.bars[tf].slice(Math.max(0, n - W), n), timeframe: tf, keyLevels: keys });
+      cache[tf] = analyze({ bars: input.bars[tf].slice(Math.max(0, n - W), n), timeframe: tf, keyLevels: keys, params: input.engineParams?.[tf] });
       if (tf === "D") {
         const daily = input.bars.D.slice(Math.max(0, n - 31 * 60), n).map((b) => ({ ...b, complete: true }));
         const weekly = dailyToWeekly(daily, t).filter((c) => c.complete);
@@ -121,7 +127,7 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
       const use15 = m.entryTimeframe === "15M" && cache["15M"] && idx["15M"] >= warmup / 3;
       const entry = use15 ? cache["15M"]! : cache["5M"];
       const entryBars = use15 ? input.bars["15M"].slice(Math.max(0, idx["15M"] - W), idx["15M"]) : base.slice(Math.max(0, i + 1 - W), i + 1);
-      const res: ModelResult = m.evaluate({ market: input.market, entry, entryBars, context, mtf });
+      const res: ModelResult = m.evaluate({ market: input.market, entry, entryBars, context, mtf, config: input.modelConfig, synthetic: input.synthetic });
       if (res.status !== "Confirmed setup" || !res.plan || !res.plan.targets[0] || seen.has(res.setupKey)) continue;
       seen.add(res.setupKey);
       confirmedSetups[m.id] = (confirmedSetups[m.id] ?? 0) + 1;

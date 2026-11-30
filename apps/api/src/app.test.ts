@@ -122,16 +122,24 @@ describe("API with a mock Deriv feed", () => {
     expect(r.json()[0].conditions.length).toBeGreaterThan(3);
   });
 
-  it("evaluates every model for a symbol, with Deriv statuses on synthetics", async () => {
+  it("evaluates the family's synthetic strategies, with Deriv statuses and a recommendation gate", async () => {
+    await app.inject({ method: "GET", url: "/instruments?market=deriv&refresh=1", headers: { cookie } });
     const r = await app.inject({ method: "GET", url: "/setups?symbol=R_75", headers: { cookie } });
     expect(r.statusCode).toBe(200);
     const body = r.json();
-    expect(body.results).toHaveLength(7);
+    expect(body.family).toBe("volatility");
+    expect(body.results.map((x: { modelId: string }) => x.modelId)).toEqual(["structure-continuation", "sweep-mss", "displacement-fvg", "ob-retest", "ote", "unicorn", "ict-2022", "silver-bullet-utc"]);
+    expect(body.excluded.map((x: { modelId: string }) => x.modelId)).toEqual(["post-spike"]);
     for (const x of body.results) {
       expect(["Monitoring", "Confirmed setup", "No trade"]).toContain(x.derivStatus);
       expect(x.statisticallyValidated).toBe(false);
+      expect(x.recommendation.allowed).toBe(false);
     }
-    expect(body.results.find((x: { modelId: string }) => x.modelId === "silver-bullet").status).toBe("No trade");
+    const sb = body.results.find((x: { modelId: string }) => x.modelId === "silver-bullet-utc");
+    expect(sb.role).toBe("evaluate-only");
+    expect(sb.recommendation.reason).toMatch(/Evaluated only/);
+    // Forex keeps its seven models.
+    expect((await app.inject({ method: "GET", url: "/setups?symbol=frxEURUSD", headers: { cookie } })).json().results).toHaveLength(7);
   });
 
   it("answers with the engine summary when no AI key is configured", async () => {

@@ -4,7 +4,7 @@ import clsx from "clsx";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ImagePlus, Star, Trash2 } from "lucide-react";
-import { MODELS } from "@ict/ict-models";
+import { ALL_MODELS } from "@ict/ict-models";
 import { useDataMode } from "@/lib/data-mode";
 import { api, type JournalEntry, type JournalResponse, type JournalTrade } from "@/lib/api";
 import { Badge, Card, PageHeader } from "@/components/ui";
@@ -181,7 +181,7 @@ export default function JournalPage() {
 
   const s = data?.stats;
   const zone = data?.timezone ?? "UTC";
-  const modelName = (id: string | null) => (id ? (MODELS.find((m) => m.id === id)?.name ?? id) : "No model");
+  const modelName = (id: string | null) => (id ? (ALL_MODELS.find((m) => m.id === id)?.name ?? id) : "No model");
 
   return (
     <>

@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useCallback, useEffect, useState } from "react";
 import { Play, Trash2 } from "lucide-react";
 import type { DiscoveredInstrument } from "@ict/market-data";
-import { MODELS } from "@ict/ict-models";
+import { ALL_MODELS, MODELS, strategiesFor } from "@ict/ict-models";
 import { DEFAULT_PROFILE } from "@ict/risk";
 import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
@@ -36,7 +36,9 @@ export default function BacktestingPage() {
 
   const [instruments, setInstruments] = useState<DiscoveredInstrument[]>([]);
   const [symbol, setSymbol] = useState("");
-  const available = MODELS.filter((m) => m.markets.includes(market));
+  // Synthetics: only the strategies that apply to the selected index's family.
+  const family = market === "deriv" ? (instruments.find((i) => i.apiSymbol === symbol)?.family ?? null) : null;
+  const available = market === "deriv" ? strategiesFor(family).applicable.map((s) => s.model) : MODELS.filter((m) => m.markets.includes(market));
   const [models, setModels] = useState<string[]>(available.map((m) => m.id));
   const [bars, setBars] = useState(4000);
   const [cost, setCost] = useState(market === "forex" ? "1" : "0");
@@ -46,10 +48,14 @@ export default function BacktestingPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setModels(MODELS.filter((m) => m.markets.includes(market)).map((m) => m.id));
     setCost(market === "forex" ? "1" : "0");
     setSymbol("");
   }, [market]);
+
+  const availableKey = available.map((m) => m.id).join(",");
+  useEffect(() => {
+    setModels(availableKey ? availableKey.split(",") : []);
+  }, [availableKey]);
 
   const loadRuns = useCallback(async () => {
     const list = await api.backtests();
@@ -257,7 +263,7 @@ export default function BacktestingPage() {
                       {[...(selected.trades ?? [])].reverse().slice(0, 300).map((t) => (
                         <tr key={t.id} className="border-b border-line/60">
                           <td className="num px-3 py-1.5 text-muted">{when(t.decidedAt, zone)}</td>
-                          <td className="px-3 py-1.5">{MODELS.find((m) => m.id === t.modelId)?.name ?? t.modelId}</td>
+                          <td className="px-3 py-1.5">{ALL_MODELS.find((m) => m.id === t.modelId)?.name ?? t.modelId}</td>
                           <td className="px-3 py-1.5"><Badge tone={t.direction === "bullish" ? "bull" : "bear"}>{t.direction === "bullish" ? "BUY" : "SELL"}</Badge></td>
                           <td className="num px-3 py-1.5">{px(t.entry)}</td>
                           <td className="num px-3 py-1.5 text-muted">{px(t.stop)}</td>

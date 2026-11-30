@@ -140,13 +140,17 @@ export interface SetupAlertInput {
 
 export function detectSetupAlerts(i: SetupAlertInput): AlertCandidate[] {
   const out: AlertCandidate[] = [];
-  for (const r of i.results) {
+  for (const r0 of i.results) {
+    const r = r0 as ModelResult & { recommendation?: { allowed: boolean; reason: string } };
     if (i.models.length && !i.models.includes(r.modelId)) continue;
     const prev = i.previous.get(r.modelId);
     if (prev === undefined || prev === r.status) continue;
     const blockedByRisk = r.status === "No trade" && r.conditions.some((c) => c.id === "risk" && c.result === "fail");
     const plan = r.plan;
-    const planText = plan ? `${plan.direction === "bullish" ? "BUY" : "SELL"} zone ${fmt(plan.entry.low, i.decimals)}–${fmt(plan.entry.high, i.decimals)}, stop ${fmt(plan.stop, i.decimals)}${plan.targets[0] ? `, TP1 ${fmt(plan.targets[0].price, i.decimals)}` : ""}${plan.rr ? ` (1:${plan.rr})` : ""}.` : "";
+    // On synthetics, BUY/SELL wording only when the strategy is validated on this index.
+    const studyOnly = i.market === "deriv" && !r.recommendation?.allowed;
+    const side = plan ? (studyOnly ? `${plan.direction} setup,` : plan.direction === "bullish" ? "BUY" : "SELL") : "";
+    const planText = plan ? `${side} zone ${fmt(plan.entry.low, i.decimals)}–${fmt(plan.entry.high, i.decimals)}, stop ${fmt(plan.stop, i.decimals)}${plan.targets[0] ? `, TP1 ${fmt(plan.targets[0].price, i.decimals)}` : ""}${plan.rr ? ` (1:${plan.rr})` : ""}.` : "";
     const data = { modelId: r.modelId, setupKey: r.setupKey, status: r.status, asOf: r.asOf };
 
     if (r.status === "Confirmed setup" && i.kinds.has("setup-valid")) {
@@ -156,7 +160,7 @@ export function detectSetupAlerts(i: SetupAlertInput): AlertCandidate[] {
         severity: "important",
         symbol: i.symbol,
         title: `${i.label}: ${r.modelName} — confirmed setup`,
-        body: `All required conditions are met. ${planText} Not statistically validated yet. ${NOT_A_SIGNAL}`,
+        body: `All required conditions are met. ${planText} ${studyOnly ? `Study only: ${r.recommendation?.reason ?? "not validated on this index."}` : r.statisticallyValidated ? "Validated on this instrument by its own backtest (past data only)." : "Not statistically validated yet."} ${NOT_A_SIGNAL}`,
         data,
       });
     } else if (blockedByRisk && (prev === "Awaiting confirmation" || prev === "Potential setup") && i.kinds.has("setup-valid")) {

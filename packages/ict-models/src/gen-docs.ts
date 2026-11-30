@@ -1,11 +1,11 @@
 /** Regenerates docs/ict-models.md from the model definitions. */
 import { writeFileSync } from "node:fs";
-import { MODELS, DEFAULT_MODEL_CONFIG } from "./index";
+import { MODELS, DEFAULT_MODEL_CONFIG, SYNTHETIC_STRATEGIES, syntheticModelConfig } from "./index";
 
 const lines: string[] = [
   "# ICT trading models (Stage 5)",
   "",
-  "Generated from `packages/ict-models` (run `pnpm --filter @ict/ict-models docs`). Each model is a checklist over the engine's detections. **None has been statistically validated yet** (backtesting arrives in Stage 9), so a confirmed setup means the conditions were met, not that the model is profitable.",
+  "Generated from `packages/ict-models` (run `pnpm --filter @ict/ict-models docs`). Each model is a checklist over the engine's detections. A model counts as statistically validated on an instrument only when that instrument's own backtest validates it (Stage 9); a confirmed setup means the conditions were met, not that the model is profitable.",
   "",
   "## How status is decided",
   "",
@@ -29,6 +29,25 @@ const lines: string[] = [
 ];
 for (const m of MODELS) {
   lines.push(`## ${m.name}`, "", m.summary, "", `Markets: ${m.markets.join(", ")} · entry timeframe ${m.entryTimeframe} · confirmation ${m.confirmationTimeframe}`, "", "**Conditions (in order)**", "");
+  m.conditions.forEach((c, i) => lines.push(`${i + 1}. ${c}`));
+  lines.push("", `**Stop:** ${m.stopMethod}`, "", `**Targets:** ${m.targetMethod}`, "", `**Invalidation:** ${m.invalidation}`, "");
+}
+lines.push(
+  "# Synthetic strategy library (Deriv Stage E)",
+  "",
+  "Nine strategies for Deriv synthetic indices. Seven may issue a recommendation on an index only after their own backtest on that index validates them; results never transfer between indices. ICT 2022 and Silver Bullet (UTC window) are evaluated only: shown and backtested, never recommended. Spike-driven patterns are never used as evidence, and nothing predicts when a spike or jump will happen.",
+  "",
+  "| Strategy | Role | Families |",
+  "| --- | --- | --- |",
+  ...SYNTHETIC_STRATEGIES.map((x) => `| ${x.model.name} | ${x.role === "recommend" ? "May recommend once validated" : "Evaluated only"} | ${x.families === "all" ? "All" : x.families.join(", ")} |`),
+  "",
+  `Stop buffers: Boom/Crash ${syntheticModelConfig("boom-crash").stopBufferAtr} × ATR, Jump ${syntheticModelConfig("jump").stopBufferAtr} × ATR, Step ${syntheticModelConfig("step").stopBufferAtr} × ATR, others ${syntheticModelConfig("volatility").stopBufferAtr} × ATR (ATR is the median-range measure on Boom/Crash and Jump). Minimum R:R ${syntheticModelConfig("volatility").minRR}.`,
+  "",
+);
+for (const x of SYNTHETIC_STRATEGIES) {
+  if (MODELS.includes(x.model)) continue; // shared models are described above
+  const m = x.model;
+  lines.push(`## ${m.name}`, "", m.summary, "", `Synthetic only · entry timeframe ${m.entryTimeframe} · ${x.role === "recommend" ? "may recommend once validated" : "evaluated only"}`, "", "**Conditions (in order)**", "");
   m.conditions.forEach((c, i) => lines.push(`${i + 1}. ${c}`));
   lines.push("", `**Stop:** ${m.stopMethod}`, "", `**Targets:** ${m.targetMethod}`, "", `**Invalidation:** ${m.invalidation}`, "");
 }

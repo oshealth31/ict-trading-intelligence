@@ -83,5 +83,8 @@ export function resolveRecommendation(modelId: string | null | undefined, setups
   const pick = setups.find((s) => s.modelId === modelId);
   if (!pick) return { recommendation: null, warning: `The AI referred to an unknown model (${modelId}); ignored.` };
   if (!confirmed.includes(pick)) return { recommendation: null, warning: `The AI pointed to ${pick.modelName}, but the engine status is "${pick.status}", so it is not a recommendation.` };
+  // Synthetics: the API's gate decides (validated strategy, not evaluate-only).
+  const gate = (pick as { recommendation?: { allowed: boolean; reason: string } }).recommendation;
+  if (gate && !gate.allowed) return { recommendation: null, warning: `The AI pointed to ${pick.modelName}, but on this index it cannot be recommended: ${gate.reason}` };
   return { recommendation: pick, warning: null };
 }

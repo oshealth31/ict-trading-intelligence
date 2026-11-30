@@ -123,6 +123,24 @@ describe("Deriv Stage B: tick endpoints", () => {
     expect((await get("/validations/concepts?symbol=BOOM1000&tf=100T")).statusCode).toBe(400);
   });
 
+  it("backtests only the strategies that apply to the index's family (Stage E)", async () => {
+    await get("/instruments?market=deriv&refresh=1");
+    const post = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/backtests", headers: { cookie }, payload });
+    const bad = await post({ symbol: "BOOM1000", bars: 600, models: ["displacement-fvg"] });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toMatch(/post-spike/);
+    const ok = await post({ symbol: "BOOM1000", bars: 600, models: ["post-spike", "structure-continuation"] });
+    expect(ok.statusCode).toBe(200);
+    const id = ok.json().id;
+    let run: { status: string; report?: { byModel: Array<{ modelId: string }> }; error?: string } = { status: "queued" };
+    for (let i = 0; i < 200 && !["done", "failed"].includes(run.status); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      run = (await get(`/backtests/${id}`)).json();
+    }
+    expect(run.error ?? null).toBeNull();
+    expect(run.report!.byModel.map((m) => m.modelId)).toEqual(["post-spike", "structure-continuation"]);
+  }, 30_000);
+
   it("shows live subscription health", async () => {
     const r = (await get("/ticks/health")).json();
     expect(r.feed.provider).toBe("deriv");

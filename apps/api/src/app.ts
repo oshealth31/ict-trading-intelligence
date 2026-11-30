@@ -4,7 +4,7 @@ import { DERIV_FAMILY_PROFILES, FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind
 import { describeHours, diffCatalogue, ticksToCandles, forexSymbolFromApi, isOpenAt, isSupportedTimeframe, isTickTimeframe, ProviderError, TICK_TIMEFRAMES, type CatalogueChanges, type CandleSeries, type TradingHours, type MarketDataProvider, type Tick } from "@ict/market-data";
 import { analyze, ENGINE_VERSION, keyLevels, multiTimeframe, syntheticEngineParams, type Analysis, type Bar } from "@ict/ict-engine";
 import { validateConcepts, type ConceptValidation } from "@ict/backtest";
-import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
+import { DEFAULT_MODEL_CONFIG, MODELS, stopBufferNote, strategiesFor, syntheticModelConfig, toDerivStatus, type ModelResult } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
 import { createSeriesLoader } from "./series";
 import { createRiskService, validateProfile } from "./risk-service";
@@ -558,20 +558,41 @@ export function buildApp(deps: AppDeps) {
     const m5 = byTf("5M");
     if (!m5 || !r.bars["5M"]) return { ok: false as const, r };
     const context = byTf("1H");
-    const results = MODELS.map((m) => {
+    // Synthetics run the family's strategies with its settings (Deriv Stage E).
+    const family = market === "deriv" ? await familyOfSymbol(symbol) : null;
+    const plan = market === "deriv" ? strategiesFor(family) : null;
+    const roles = new Map(plan?.applicable.map((s) => [s.model.id, s.role]) ?? []);
+    const models = plan ? plan.applicable.map((s) => s.model) : MODELS;
+    const config = market === "deriv" ? syntheticModelConfig(family) : undefined;
+    const synthetic = market === "deriv" ? { symbol, family } : undefined;
+    const results: ModelResult[] = models.map((m) => {
       const useM15 = m.entryTimeframe === "15M" && byTf("15M") && r.bars["15M"];
       const entry = useM15 ? byTf("15M")! : m5;
       const entryBars = useM15 ? r.bars["15M"]! : r.bars["5M"]!;
-      const res = m.evaluate({ market, entry, entryBars, context, mtf: r.mtf });
-      return res;
+      return m.evaluate({ market, entry, entryBars, context, mtf: r.mtf, config, synthetic });
     });
     const validations = new Map((await deps.store.listValidations(actor, symbol)).map((v) => [v.modelId, v]));
     const gated = (await risk.gate(actor, results, market, symbol)).map((res) => {
       const v = validations.get(res.modelId);
-      const withV = { ...res, statisticallyValidated: v?.verdict === "validated", validation: v ? { verdict: v.verdict, reason: String(v.detail.reason ?? ""), trades: Number(v.detail.trades ?? 0), runId: v.runId, updatedAt: v.updatedAt } : null };
-      return market === "deriv" ? { ...withV, derivStatus: toDerivStatus(res.status) } : withV;
+      const validated = v?.verdict === "validated";
+      const withV = { ...res, statisticallyValidated: validated, validation: v ? { verdict: v.verdict, reason: String(v.detail.reason ?? ""), trades: Number(v.detail.trades ?? 0), runId: v.runId, updatedAt: v.updatedAt } : null };
+      if (market !== "deriv") return withV;
+      const role = roles.get(res.modelId) ?? "evaluate-only";
+      const derivStatus = toDerivStatus(res.status);
+      // "Setup confirmed" and "strategy validated" stay separate: a
+      // recommendation needs both, and never comes from an evaluate-only strategy.
+      const recommendation =
+        role === "evaluate-only"
+          ? { allowed: false, reason: "Evaluated only on synthetic indices: shown and backtested, never recommended." }
+          : !validated
+            ? { allowed: false, reason: v ? `Not validated on this index (${String(v.detail.reason ?? v.verdict)}). Shown for study only.` : "No backtest on this index yet, so it is not validated. Shown for study only." }
+            : derivStatus !== "Confirmed setup"
+              ? { allowed: false, reason: "Validated on this index, but no confirmed setup right now." }
+              : { allowed: true, reason: "Confirmed setup from a strategy validated on this index by its own backtest. Not a promise of profit." };
+      return { ...withV, derivStatus, role, recommendation, notes: [...res.notes, stopBufferNote(family)] };
     });
-    return { ok: true as const, r, m5, results: gated };
+    const excluded = plan?.excluded.map((e) => ({ modelId: e.strategy.model.id, modelName: e.strategy.model.name, reason: e.reason })) ?? [];
+    return { ok: true as const, r, m5, results: gated, family, excluded };
   }
 
   /**
@@ -643,7 +664,7 @@ export function buildApp(deps: AppDeps) {
     const market = marketOf(symbol, req.query.market);
     const e = await evaluateSetups(symbol, market, req.user!.email);
     if (!e.ok) return reply.code(503).send({ error: "5-minute data unavailable, so no model can be evaluated.", missing: e.r.missing });
-    return { symbol, market, asOf: e.m5.asOf, stale: e.r.stale, missing: e.r.missing, results: e.results };
+    return { symbol, market, family: e.family, excluded: e.excluded, asOf: e.m5.asOf, stale: e.r.stale, missing: e.r.missing, results: e.results };
   });
 
   // ---------- AI analyst ----------
@@ -894,9 +915,10 @@ export function buildApp(deps: AppDeps) {
     const b = req.body ?? {};
     if (typeof b.symbol !== "string" || !SYMBOL_RE.test(b.symbol)) return reply.code(400).send({ error: "symbol is required" });
     const market = marketOf(b.symbol);
-    const ids = MODELS.map((m) => m.id as string);
+    const family = market === "deriv" ? await familyOfSymbol(b.symbol) : null;
+    const ids: string[] = market === "deriv" ? strategiesFor(family).applicable.map((s) => s.model.id) : MODELS.map((m) => m.id);
     const models = b.models === undefined ? ids : Array.isArray(b.models) ? [...new Set(b.models.map(String))] : [];
-    if (!models.length || models.some((m) => !ids.includes(m))) return reply.code(400).send({ error: "Choose at least one known model." });
+    if (!models.length || models.some((m) => !ids.includes(m))) return reply.code(400).send({ error: market === "deriv" ? `Choose from the strategies for this index: ${ids.join(", ")}.` : "Choose at least one known model." });
     const bars = b.bars === undefined ? 4000 : Number(b.bars);
     if (!Number.isInteger(bars) || bars < MIN_BARS || bars > MAX_BARS) return reply.code(400).send({ error: `bars must be a whole number from ${MIN_BARS} to ${MAX_BARS} (5-minute bars).` });
     let costPrice = 0;
@@ -914,7 +936,7 @@ export function buildApp(deps: AppDeps) {
       costPrice = pts;
       costLabel = `${pts} price points`;
     }
-    const run = await backtests.start(req.user!.email, b.symbol, market, { models: models as never, bars, costPrice, costLabel });
+    const run = await backtests.start(req.user!.email, b.symbol, market, { models: models as never, bars, costPrice, costLabel, family });
     await deps.store.audit(req.user!.email, "backtest_started", { id: run.id, symbol: b.symbol, models, bars });
     return run;
   });
@@ -1114,6 +1136,20 @@ export function buildApp(deps: AppDeps) {
         if (!e.ok) return { ok: false, missing: e.r.missing.map((m) => m.timeframe) };
         return { ok: true, stale: e.r.stale, asOf: e.m5.asOf ? new Date(e.m5.asOf * 1000).toISOString() : null, htfBias: e.r.mtf?.htfBias, statuses: e.results.map((r) => `${r.modelId}:${r.status}`) };
       });
+      for (const sym of ["R_75", "BOOM1000", "CRASH500", "stpRNG"]) {
+        await step(`synthetic setups ${sym}`, async () => {
+          const e = await evaluateSetups(sym, "deriv", actor);
+          if (!e.ok) return { ok: false, missing: e.r.missing.map((m) => m.timeframe) };
+          return {
+            family: e.family,
+            excluded: e.excluded.map((x) => x.modelId),
+            strategies: e.results.map((r) => {
+              const g = r as typeof r & { derivStatus?: string; role?: string; recommendation?: { allowed: boolean } };
+              return `${r.modelId}:${g.derivStatus}${g.role === "evaluate-only" ? " (eval)" : ""}${g.recommendation?.allowed ? " RECOMMENDED" : ""}${r.direction && g.derivStatus !== "No trade" ? ` ${r.direction}` : ""}`;
+            }),
+          };
+        });
+      }
       await step("calendar", async () => {
         const c = await calendar.all(actor);
         return { events: c.events.length, sources: c.sources.map((x) => (x.state === "live" || x.state === "schedule" ? `${x.key}:${x.state}` : `${x.key}:${x.state} (${x.detail})`)) };

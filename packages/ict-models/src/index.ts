@@ -6,6 +6,11 @@ export * from "./types";
 export * from "./helpers";
 export * from "./windows";
 export { MODELS, sweepMss, silverBullet, ict2022, judasSwing, unicorn, ote, powerOfThree } from "./models";
+export * from "./synthetic";
+import { SYNTHETIC_STRATEGIES } from "./synthetic";
+
+/** Every model, Forex and synthetic, without duplicates (for backtests and the library). */
+export const ALL_MODELS = [...MODELS, ...SYNTHETIC_STRATEGIES.map((s) => s.model).filter((m) => !MODELS.includes(m))];
 
 /** Runs every enabled model. Per-model config overrides the shared config. */
 export function evaluateAll(input: ModelInput, perModel: Partial<Record<ModelId, Partial<ModelConfig>>> = {}): ModelResult[] {

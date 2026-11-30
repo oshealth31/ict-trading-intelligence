@@ -1,7 +1,20 @@
 import type { MarketKind, ForexSetupStatus } from "@ict/core";
 import type { Analysis, Bar, Direction, MultiTimeframe } from "@ict/ict-engine";
 
-export type ModelId = "silver-bullet" | "ict-2022" | "judas-swing" | "unicorn" | "ote" | "power-of-three" | "sweep-mss";
+export type ModelId =
+  | "silver-bullet"
+  | "ict-2022"
+  | "judas-swing"
+  | "unicorn"
+  | "ote"
+  | "power-of-three"
+  | "sweep-mss"
+  // Synthetic-only strategies (Deriv Stage E)
+  | "structure-continuation"
+  | "displacement-fvg"
+  | "ob-retest"
+  | "post-spike"
+  | "silver-bullet-utc";
 
 export type ConditionResult = "pass" | "fail" | "pending";
 
@@ -106,6 +119,8 @@ export interface ModelInput {
   context: Analysis | null;
   mtf: MultiTimeframe | null;
   config?: Partial<ModelConfig>;
+  /** Synthetic index being evaluated (Deriv Stage E): family and symbol. */
+  synthetic?: { symbol: string; family: string | null };
 }
 
 export interface ModelDefinition {

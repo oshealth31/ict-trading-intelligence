@@ -97,6 +97,15 @@ describe("recommendations come from the engine, not the AI", () => {
     expect(r.recommendation).toBeNull();
     expect(r.warning).toMatch(/not a recommendation/);
   });
+
+  it("rejects a confirmed synthetic setup whose strategy is not validated on the index", () => {
+    const gated = { ...setup("Confirmed setup"), recommendation: { allowed: false, reason: "No backtest on this index yet." } };
+    const r = resolveRecommendation("sweep-mss", [gated]);
+    expect(r.recommendation).toBeNull();
+    expect(r.warning).toMatch(/cannot be recommended/);
+    const ok = { ...setup("Confirmed setup"), recommendation: { allowed: true, reason: "Validated." } };
+    expect(resolveRecommendation("sweep-mss", [ok]).recommendation).not.toBeNull();
+  });
 });
 
 describe("ask()", () => {

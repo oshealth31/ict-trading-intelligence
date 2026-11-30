@@ -96,8 +96,12 @@ describe("Stage 9 API", () => {
     const sm = setups.json().results.find((r: { modelId: string }) => r.modelId === "sweep-mss");
     expect(sm.validation.runId).toBe(id);
     expect(sm.statisticallyValidated).toBe(sm.validation.verdict === "validated");
-    const unicorn = setups.json().results.find((r: { modelId: string }) => r.modelId === "unicorn");
-    expect(unicorn).toMatchObject({ statisticallyValidated: false, validation: null });
+    // A synthetic strategy with no backtest on this index: never recommended.
+    const sc = setups.json().results.find((r: { modelId: string }) => r.modelId === "structure-continuation");
+    expect(sc).toMatchObject({ statisticallyValidated: false, validation: null, role: "recommend" });
+    expect(sc.recommendation).toMatchObject({ allowed: false });
+    expect(sc.recommendation.reason).toMatch(/No backtest on this index/);
+    expect(sm.recommendation.allowed).toBe(sm.statisticallyValidated && sm.derivStatus === "Confirmed setup");
 
     // Replay data: the exact bars the run used, and drawings saved per run.
     const bars = await app.inject({ method: "GET", url: `/backtests/${id}/bars`, headers: { cookie } });

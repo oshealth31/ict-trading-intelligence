@@ -157,3 +157,30 @@ describe.skipIf(!url)("Postgres store", () => {
     expect(await store.listValidations("b@x")).toHaveLength(0);
   });
 });
+
+describe("database connection retries", () => {
+  it("retries only when the database could not be reached", async () => {
+    const { isConnectError, withConnectRetry } = await import("./db");
+    const agg = Object.assign(new Error(""), { name: "AggregateError", code: "ETIMEDOUT" });
+    expect(isConnectError(agg)).toBe(true);
+    expect(isConnectError(Object.assign(new Error("x"), { code: "ECONNREFUSED" }))).toBe(true);
+    expect(isConnectError(new Error("duplicate key value violates unique constraint"))).toBe(false);
+    let calls = 0;
+    const flaky = async () => {
+      calls++;
+      if (calls < 3) throw agg;
+      return "ok";
+    };
+    expect(await withConnectRetry(flaky, [1, 1, 1])).toBe("ok");
+    expect(calls).toBe(3);
+    let n = 0;
+    await expect(
+      withConnectRetry(async () => {
+        n++;
+        throw new Error("syntax error");
+      }, [1, 1]),
+    ).rejects.toThrow("syntax error");
+    expect(n).toBe(1);
+    await expect(withConnectRetry(async () => { throw agg; }, [1])).rejects.toBe(agg);
+  });
+});

@@ -3,7 +3,7 @@ import cookie from "@fastify/cookie";
 import { DERIV_FAMILY_PROFILES, FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind, pipSize } from "@ict/core";
 import { describeHours, diffCatalogue, ticksToCandles, forexSymbolFromApi, isOpenAt, isSupportedTimeframe, isTickTimeframe, ProviderError, TICK_TIMEFRAMES, type CatalogueChanges, type CandleSeries, type TradingHours, type MarketDataProvider, type Tick } from "@ict/market-data";
 import { analyze, ENGINE_VERSION, keyLevels, multiTimeframe, syntheticEngineParams, type Analysis, type Bar } from "@ict/ict-engine";
-import { validateConcepts, type ConceptValidation } from "@ict/backtest";
+import { BACKTEST_ENGINE_VERSION, validateConcepts, type ConceptValidation } from "@ict/backtest";
 import { DEFAULT_MODEL_CONFIG, MODELS, stopBufferNote, strategiesFor, syntheticModelConfig, toDerivStatus, type ModelResult } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
 import { createSeriesLoader } from "./series";
@@ -1221,13 +1221,16 @@ export function buildApp(deps: AppDeps) {
         if (!e.ok) return { ok: false, missing: e.r.missing.map((m) => m.timeframe) };
         return { ok: true, stale: e.r.stale, asOf: e.m5.asOf ? new Date(e.m5.asOf * 1000).toISOString() : null, htfBias: e.r.mtf?.htfBias, statuses: e.results.map((r) => `${r.modelId}:${r.status}`) };
       });
-      // Deriv Stage G: one real 1-day tick backtest per index (saved as a normal run you can open).
-      if (deps.selfCheckTickBacktests) {
+      // Deriv Stage G: one real 3-day tick backtest per index (saved as a normal run you can open).
+      // Runs once per backtest-engine version, not on every wake from sleep.
+      const onceKey = `selfcheck:tick-backtests:${BACKTEST_ENGINE_VERSION}`;
+      if (deps.selfCheckTickBacktests && !(await deps.store.getCache(onceKey).catch(() => null))) {
+        await deps.store.saveCache(onceKey, "started", now()).catch(() => undefined);
         for (const sym of ["R_75", "BOOM1000"]) {
-          await step(`tick backtest ${sym} 1 day`, async () => {
+          await step(`tick backtest ${sym} 3 days`, async () => {
             const family = await familyOfSymbol(sym);
             const models = strategiesFor(family).applicable.map((x) => x.model.id);
-            const run = await backtests.start(actor, sym, "deriv", { models: models as never, bars: 288, costPrice: 0, costLabel: "Deriv commission (from live terms)", family, execution: "ticks", days: 1 });
+            const run = await backtests.start(actor, sym, "deriv", { models: models as never, bars: 864, costPrice: 0, costLabel: "Deriv commission (from live terms)", family, execution: "ticks", days: 3 });
             const t0 = Date.now();
             let r = await deps.store.getBacktest(actor, run.id);
             while (r && r.status !== "done" && r.status !== "failed" && Date.now() - t0 < 8 * 60_000) {

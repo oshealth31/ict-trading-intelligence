@@ -3,7 +3,7 @@ import { modelsFor, type ModelConfig, type ModelId, type ModelResult } from "@ic
 import { dailyToMonthly, dailyToWeekly } from "@ict/market-data";
 import { DEFAULT_RULES, stepTrade, type SimRules, type SimTrade } from "./simulate";
 
-export const BACKTEST_ENGINE_VERSION = "0.10.0";
+export const BACKTEST_ENGINE_VERSION = "0.11.0";
 
 /** Timeframes the replay reads. W and M are built from D as of each moment. */
 export const REPLAY_TIMEFRAMES = ["5M", "15M", "1H", "4H", "D"] as const;

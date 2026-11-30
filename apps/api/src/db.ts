@@ -297,8 +297,40 @@ export function strictSsl(url: string): string {
   return url.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, "$1sslmode=verify-full");
 }
 
+const CONNECT_CODES = new Set(["ETIMEDOUT", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EAI_AGAIN", "ENOTFOUND"]);
+
+/**
+ * True when the database could not be reached at all (nothing was sent),
+ * so the operation can safely be tried again. Seen on Render → Neon on
+ * 30 Nov 2026 as an AggregateError ETIMEDOUT while Neon's free tier woke up.
+ */
+export function isConnectError(e: unknown): boolean {
+  const err = e as { name?: string; code?: string; message?: string } | null;
+  if (!err) return false;
+  if (err.name === "AggregateError") return true;
+  if (err.code && CONNECT_CODES.has(err.code)) return true;
+  return /timeout exceeded when trying to connect|Connection terminated due to connection timeout/i.test(err.message ?? "");
+}
+
+/** Runs `fn`, retrying only connection failures, with growing pauses. */
+export async function withConnectRetry<T>(fn: () => Promise<T>, delaysMs: number[] = [500, 1500, 4000]): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!isConnectError(e) || attempt >= delaysMs.length) throw e;
+      await new Promise((r) => setTimeout(r, delaysMs[attempt]));
+    }
+  }
+}
+
 export function createPgStore(connectionString: string): Store {
-  const pool = new pg.Pool({ connectionString: strictSsl(connectionString), max: 5 });
+  const raw = new pg.Pool({ connectionString: strictSsl(connectionString), max: 5, connectionTimeoutMillis: 10_000 });
+  // Every query and transaction connection retries if the database could not be reached.
+  const pool = {
+    query: ((...args: Parameters<pg.Pool["query"]>) => withConnectRetry(() => (raw.query as (...a: unknown[]) => Promise<unknown>)(...args))) as pg.Pool["query"],
+    connect: () => withConnectRetry(() => raw.connect()),
+  };
 
   return {
     async migrate() {
@@ -647,6 +679,6 @@ export function createPgStore(connectionString: string): Store {
       );
     },
 
-    close: () => pool.end(),
+    close: () => raw.end(),
   };
 }

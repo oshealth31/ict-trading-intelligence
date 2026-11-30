@@ -69,7 +69,7 @@ describe("Stage 9 API", () => {
   });
 
   it("runs a backtest in the background, reports it and records per-model validation", { timeout: 120_000 }, async () => {
-    const start = await app.inject({ method: "POST", url: "/backtests", headers: { cookie }, payload: { symbol: "R_75", bars: 600, models: ["sweep-mss", "ote"] } });
+    const start = await app.inject({ method: "POST", url: "/backtests", headers: { cookie }, payload: { symbol: "R_75", bars: 600, models: ["sweep-mss", "ote"], execution: "bars" } });
     expect(start.statusCode).toBe(200);
     const id = start.json().id;
     let run = start.json();

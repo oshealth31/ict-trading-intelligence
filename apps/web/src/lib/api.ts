@@ -6,7 +6,7 @@ import type { ModelResult } from "@ict/ict-models";
 import type { AnalystAnswer, ScreenshotReading } from "@ict/ai-analyst";
 import type { RiskEvaluation, RiskProfile, RiskSummary, SizeResult } from "@ict/risk";
 import type { BlackoutRules, CalendarEvent, Impact, NewsWindow } from "@ict/calendar";
-import type { BacktestReport, SimTrade, Stats } from "@ict/backtest";
+import type { BacktestReport, SimTrade, Stats, TickReport } from "@ict/backtest";
 
 export type Verdict = "validated" | "inconclusive" | "negative" | "insufficient";
 
@@ -14,14 +14,15 @@ export interface BacktestRun {
   id: string;
   apiSymbol: string;
   market: "forex" | "deriv";
-  params: { models: string[]; bars: number; costPrice: number; costLabel: string };
+  params: { models: string[]; bars: number; costPrice: number; costLabel: string; execution?: "bars" | "ticks"; days?: number };
   status: "queued" | "loading" | "running" | "done" | "failed";
   progress: number;
   error: string | null;
   periodFrom: number | null;
   periodTo: number | null;
-  report: BacktestReport | null;
-  trades: SimTrade[] | null;
+  /** Bar runs: BacktestReport; synthetic tick runs (Stage G): TickReport. */
+  report: (BacktestReport | TickReport) | null;
+  trades: Array<SimTrade & { outcome: string; multiplier?: number | null; slippageR?: number | null; regime?: string | null; fillPrice?: number | null }> | null;
   notes: string[];
   drawings: unknown[];
   createdAt: number;
@@ -306,7 +307,7 @@ export const api = {
   addEvent: (e: { title: string; currency: string; impact: Impact; time: number; previous?: string; forecast?: string; actual?: string; sourceUrl?: string; note?: string }) => post<{ id: string }>("/calendar/events", e),
   updateEvent: (id: string, patch: { previous?: string; forecast?: string; actual?: string; note?: string }) => send<{ id: string }>("PATCH", `/calendar/events/${id}`, patch),
   deleteEvent: (id: string) => send<{ ok: boolean }>("DELETE", `/calendar/events/${id}`, {}),
-  startBacktest: (b: { symbol: string; models: string[]; bars: number; costPips?: number; costPoints?: number }) => post<BacktestRun>("/backtests", b),
+  startBacktest: (b: { symbol: string; models: string[]; bars: number; costPips?: number; costPoints?: number; execution?: "bars" | "ticks"; days?: number }) => post<BacktestRun>("/backtests", b),
   backtests: () => get<{ runs: BacktestRun[] }>("/backtests"),
   backtest: (id: string) => get<BacktestRun>(`/backtests/${id}`),
   backtestBars: (id: string) => get<{ bars: number[][]; decimals: number | null }>(`/backtests/${id}/bars`),

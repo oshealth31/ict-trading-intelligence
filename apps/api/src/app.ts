@@ -50,6 +50,10 @@ export interface AppDeps {
   trustProxy?: string;
   /** Requests per minute per client before 429 (all routes). */
   requestsPerMinute?: number;
+  /** Pause between tick-history requests in tick backtests (ms; tests use 0). */
+  tickPageDelayMs?: number;
+  /** Start-up check also runs two real 1-day tick backtests (server only, never in tests). */
+  selfCheckTickBacktests?: boolean;
 }
 
 declare module "fastify" {
@@ -182,7 +186,17 @@ export function buildApp(deps: AppDeps) {
     },
   });
   if (deps.startWatcher) alerts.start();
-  const backtests = createBacktestService({ store: deps.store, provider: deps.provider, now });
+  const backtests = createBacktestService({
+    store: deps.store,
+    provider: deps.provider,
+    now,
+    tickPageDelayMs: deps.tickPageDelayMs,
+    // Deriv's live contract terms (Stage F), for contracts simulated on ticks (Stage G).
+    terms: async (symbol, type) => {
+      const t = await risk.syntheticTerms(symbol, type, "USD");
+      return { multipliers: t.spec.multipliers, commissionRate: t.commissionRate, stopOutFraction: t.stopOutFraction };
+    },
+  });
   app.addHook("onClose", async () => alerts.stop());
 
   app.register(cookie);
@@ -979,7 +993,11 @@ export function buildApp(deps: AppDeps) {
       costPrice = pts;
       costLabel = `${pts} price points`;
     }
-    const run = await backtests.start(req.user!.email, b.symbol, market, { models: models as never, bars, costPrice, costLabel, family });
+    // Synthetics: contracts simulated on ticks by default (Deriv Stage G), over 1–5 days.
+    const execution = market === "deriv" && b.execution !== "bars" ? "ticks" : "bars";
+    const days = b.days === undefined ? 3 : Number(b.days);
+    if (execution === "ticks" && (!Number.isInteger(days) || days < 1 || days > 5)) return reply.code(400).send({ error: "days must be a whole number from 1 to 5." });
+    const run = await backtests.start(req.user!.email, b.symbol, market, { models: models as never, bars, costPrice, costLabel, family, execution, ...(execution === "ticks" ? { days, costLabel: "Deriv commission (from live terms)" } : {}) });
     await deps.store.audit(req.user!.email, "backtest_started", { id: run.id, symbol: b.symbol, models, bars });
     return run;
   });
@@ -1198,6 +1216,33 @@ export function buildApp(deps: AppDeps) {
         if (!e.ok) return { ok: false, missing: e.r.missing.map((m) => m.timeframe) };
         return { ok: true, stale: e.r.stale, asOf: e.m5.asOf ? new Date(e.m5.asOf * 1000).toISOString() : null, htfBias: e.r.mtf?.htfBias, statuses: e.results.map((r) => `${r.modelId}:${r.status}`) };
       });
+      // Deriv Stage G: one real 1-day tick backtest per index (saved as a normal run you can open).
+      if (deps.selfCheckTickBacktests) {
+        for (const sym of ["R_75", "BOOM1000"]) {
+          await step(`tick backtest ${sym} 1 day`, async () => {
+            const family = await familyOfSymbol(sym);
+            const models = strategiesFor(family).applicable.map((x) => x.model.id);
+            const run = await backtests.start(actor, sym, "deriv", { models: models as never, bars: 288, costPrice: 0, costLabel: "Deriv commission (from live terms)", family, execution: "ticks", days: 1 });
+            const t0 = Date.now();
+            let r = await deps.store.getBacktest(actor, run.id);
+            while (r && r.status !== "done" && r.status !== "failed" && Date.now() - t0 < 8 * 60_000) {
+              await new Promise((res) => setTimeout(res, 3000));
+              r = await deps.store.getBacktest(actor, run.id);
+            }
+            if (!r || r.status !== "done") return { status: r?.status ?? "missing", error: r?.error ?? null, seconds: Math.round((Date.now() - t0) / 1000) };
+            const rep = r.report as unknown as { overall: { trades: number; expectancyR: number | null; winRate: number | null }; outcomes: Record<string, number>; byRegime: Array<{ key: string; stats: { trades: number; expectancyR: number | null } }>; contract: Record<string, unknown>; byModel: Array<{ modelId: string; stats: { trades: number; expectancyR: number | null }; validation: { verdict: string } }> };
+            return {
+              seconds: Math.round((Date.now() - t0) / 1000),
+              notes: r.notes.filter((n) => n.startsWith("Ticks tested")),
+              overall: rep.overall,
+              outcomes: Object.fromEntries(Object.entries(rep.outcomes).filter(([, n]) => n > 0)),
+              byRegime: rep.byRegime.map((g) => `${g.key}: ${g.stats.trades} trades, ${g.stats.expectancyR}R`),
+              contract: rep.contract,
+              byModel: rep.byModel.map((m) => `${m.modelId}: ${m.stats.trades} trades, ${m.stats.expectancyR}R, ${m.validation.verdict}`),
+            };
+          });
+        }
+      }
       // Deriv Stage F: size a contract from the live price and check it against Deriv's own quote.
       for (const [sym, dir] of [["R_75", "long"], ["BOOM1000", "short"]] as const) {
         await step(`contract sizing ${sym}`, async () => {

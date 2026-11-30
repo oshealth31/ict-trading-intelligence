@@ -140,6 +140,8 @@ export interface TickRangeOptions {
   /** Safety cap (default 20,000, max 50,000). */
   maxTicks?: number;
   isOpen?: (epoch: number) => boolean;
+  /** Pause between history requests (long background loads stay well inside Deriv's limits). */
+  pageDelayMs?: number;
 }
 
 export interface TickRange {

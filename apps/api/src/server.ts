@@ -38,6 +38,7 @@ provider.onStatus((s) => {
 });
 
 const app = buildApp({
+  selfCheckTickBacktests: env.SELF_CHECK_TICK_BACKTEST !== "0",
   provider,
   store,
   auth,

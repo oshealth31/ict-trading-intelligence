@@ -186,3 +186,27 @@ The request field is `underlying_symbol` (`symbol` is rejected). Stop-loss limit
 - **Opening price:** multipliers open at the current price (no limit order), so the app says to open only when price is at the entry zone.
 - **Recommendations:** contract details appear only with a recommendation (validated strategy plus confirmed setup). Study-only setups don't show a stake.
 - **Logging:** synthetic trades are logged with stake and multiplier (migration 009 stores the contract). On closing you give an exit price (P/L calculated, capped at the stake) or the actual P/L from your Deriv statement.
+
+# Deriv Stage G — Synthetic backtesting on tick data, results by volatility regime
+
+**Decisions** are unchanged from the bar backtest: closed 5-minute bars, with the same engine, family settings, strategies and Boom/Crash direction rule as live analysis (`replay` with `decisionsOnly`).
+
+**Execution** of every decision is simulated on real Deriv ticks, as a multiplier contract (`simulateOnTicks`):
+
+- **Opening:** at market, at the first tick that reaches the entry (multipliers have no limit orders). A setup expires after 3 hours, or is "missed" if price reaches the target first.
+- **Sizing:** the multiplier is chosen with the live sizing rule and sudden-move buffer. The stake makes the planned loss at the stop exactly 1R, commission included.
+- **Closing:** stop loss and take profit are amounts fixed when sizing (Deriv limit orders), measured from the actual fill. The contract closes at the first tick crossing them, at that tick's price. A spike that jumps the stop shows its real loss, which can be worse than −1R. The loss is capped at the stake (Deriv's stop out); otherwise the contract closes at market after 24 hours.
+- **Costs:** Deriv's current commission and stop-out terms, read at run time.
+- **One position per strategy at a time;** setups while one is open are "skipped".
+
+**Volatility regimes:** realised volatility is the standard deviation of 1-minute returns in the hour before each decision, from ticks strictly before it. Trades are split into thirds (low, normal, high) across the run. This is descriptive only and never feeds decisions.
+
+**Report:** overall and per-strategy statistics and validation (validations are recorded with `execution: "ticks"`), plus:
+
+- results by regime, by direction and by UTC block;
+- contract effects: average multiplier, commission per trade in R, stops jumped, stop outs and the worst trade.
+
+**Limits:**
+
+- 1–5 days of ticks per run, loaded in 12-hour windows with a pause between requests.
+- Contract terms are today's terms, so past commission may have differed.

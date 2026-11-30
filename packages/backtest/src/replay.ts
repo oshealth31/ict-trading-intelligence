@@ -28,6 +28,11 @@ export interface ReplayInput {
   modelConfig?: Partial<ModelConfig>;
   /** Synthetic index being replayed (symbol and family). */
   synthetic?: { symbol: string; family: string | null };
+  /**
+   * Record every confirmed setup as a decision and do not simulate fills on
+   * bars: execution is then simulated elsewhere (on ticks, Deriv Stage G).
+   */
+  decisionsOnly?: boolean;
   /** Called every `progressEvery` steps; awaiting it lets a server stay responsive. */
   onProgress?: (done: number, total: number) => void | Promise<void>;
   progressEvery?: number;
@@ -41,7 +46,23 @@ export interface ReplayResult {
   lastBarAt: number | null;
   /** Setups seen per model (confirmed at least once), including ones not filled. */
   confirmedSetups: Record<string, number>;
+  /** With decisionsOnly: every confirmed setup, in time order. */
+  decisions: Decision[];
   notes: string[];
+}
+
+/** A confirmed setup at the close of a 5-minute bar: what a trader would act on. */
+export interface Decision {
+  id: string;
+  modelId: string;
+  setupKey: string;
+  direction: "bullish" | "bearish";
+  /** Close time of the bar the setup was confirmed on. */
+  decidedAt: number;
+  entry: number;
+  stop: number;
+  target: number;
+  plannedRR: number | null;
 }
 
 /** Number of bars in `bars` that have closed by time `t` (bars sorted, bar closes at time + seconds). */
@@ -73,6 +94,7 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
   const open: Array<{ t: SimTrade; pending: number }> = [];
   const seen = new Set<string>();
   const confirmedSetups: Record<string, number> = {};
+  const decisions: Decision[] = [];
   const warmup = Math.min(100, W);
   const total = base.length;
   const every = input.progressEvery ?? 200;
@@ -131,6 +153,11 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
       if (res.status !== "Confirmed setup" || !res.plan || !res.plan.targets[0] || seen.has(res.setupKey)) continue;
       seen.add(res.setupKey);
       confirmedSetups[m.id] = (confirmedSetups[m.id] ?? 0) + 1;
+      if (input.decisionsOnly) {
+        firstDecision ??= t;
+        decisions.push({ id: `${m.id}-${t}`, modelId: m.id, setupKey: res.setupKey, direction: res.plan.direction, decidedAt: t, entry: res.plan.entry.refined, stop: res.plan.stop, target: res.plan.targets[0].price, plannedRR: res.plan.rr });
+        continue;
+      }
       if (open.some((o) => o.t.modelId === m.id)) continue; // one position per model at a time
       firstDecision ??= t;
       open.push({
@@ -165,6 +192,7 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
     firstDecisionAt: firstDecision,
     lastBarAt: base.at(-1) ? base.at(-1)!.time + SECONDS["5M"] : null,
     confirmedSetups,
+    decisions,
     notes: [
       "Decisions use only bars closed at the time; fills and exits use later bars only.",
       "Limit entry at the planned entry; stop and target in one bar count as a stop; exits at TP1 only.",

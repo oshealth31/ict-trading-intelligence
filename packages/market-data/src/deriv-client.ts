@@ -512,6 +512,7 @@ export class DerivClient implements MarketDataProvider {
         truncated = true;
         break;
       }
+      if (pages > 0 && o.pageDelayMs) await new Promise((r) => setTimeout(r, o.pageDelayMs));
       const req: Record<string, unknown> = { ticks_history: symbol, style: "ticks", end: String(end), count: want };
       if (start !== undefined) req.start = start;
       const msg = await this.request(req);

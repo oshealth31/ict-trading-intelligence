@@ -4,6 +4,10 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 
 > **This system never places, modifies or closes trades.** It analyses, recommends, calculates and notifies. Nothing here is financial advice or a promise of profit.
 
+## Live
+
+**https://ict-trading-intelligence.onrender.com** — free Render web service (API and web app together) with a free Neon Postgres database. See [docs/deployment.md](docs/deployment.md) for the architecture, free-plan limits, keep-awake schedule and settings.
+
 ## Status
 
 | Stage | Scope | Status |
@@ -16,8 +20,8 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | 6 | AI trading analyst with guardrails, screenshot reading | Done |
 | 7 | Risk management: sizing, limits, protections, trade log | Done |
 | 8 | Economic calendar (free official sources), news blackout, alerts | Done |
-| 9 | Backtesting without look-ahead, per-instrument validation, trading journal | **Done (awaiting approval)** |
-| 10 | Hardening, optimisation and deployment | Planned |
+| 9 | Backtesting without look-ahead, per-instrument validation, trading journal, replay and drawing tools | Done |
+| 10 | Hardening, optimisation and free deployment on Render | **Done (awaiting approval)** |
 | A–H | Deriv synthetic extension | Planned, after Stage 5 |
 
 ## Demo data policy

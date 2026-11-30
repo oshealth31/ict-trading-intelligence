@@ -176,8 +176,15 @@ export interface TickSubscriptionHealth {
 export interface MultiplierContractSpec {
   symbol: string;
   multipliers: number[];
-  minStake: number;
-  maxStake: number;
+  /**
+   * Stake limits when contracts_for gives them. The live feed (checked
+   * 30 Nov 2026) omits them on multiplier entries: they come from the
+   * proposal's contract_details instead.
+   */
+  minStake: number | null;
+  maxStake: number | null;
+  /** Deriv's default stake for the contract, a safe value to ask a quote with. */
+  defaultStake: number | null;
   /** Deal cancellation periods offered, e.g. ["5m", "60m"]. */
   cancellation: string[];
   /** Which directions are offered. */

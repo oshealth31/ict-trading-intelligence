@@ -173,7 +173,7 @@ The request field is `underlying_symbol` (`symbol` is rejected). Stop-loss limit
 
 ## How sizing works
 
-- **Terms:** multipliers and stake limits from `contracts_for`, the commission rate and stop-out level from a read-only quote. Cached for 6 hours per index and direction. Without terms there is no sizing.
+- **Terms:** multipliers from `contracts_for`; stake limits, commission rate and stop-out level from a read-only quote (the live `contracts_for` omits stake limits on multiplier entries). Cached for 6 hours per index and direction. Without terms there is no sizing.
 - **Stake:** chosen so the loss at the stop equals your planned risk: stake = risk ÷ (multiplier × (stop distance % + commission rate)). This is checked for every multiplier Deriv offers, and the highest that passes every check is picked (smallest stake, so the smallest worst case).
 - **Checks:**
   - the stake is within Deriv's limits;

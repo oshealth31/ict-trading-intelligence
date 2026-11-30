@@ -420,14 +420,17 @@ export class DerivClient implements MarketDataProvider {
     if (!mult.length) return null;
     const nums = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter((n) => Number.isFinite(n) && n > 0) : []);
     const multipliers = [...new Set(mult.flatMap((x) => nums(x.multiplier_range)))].sort((a, b) => a - b);
-    const mins = mult.map((x) => Number(x.min_stake)).filter((n) => Number.isFinite(n) && n > 0);
-    const maxs = mult.map((x) => Number(x.max_stake)).filter((n) => Number.isFinite(n) && n > 0);
-    if (!multipliers.length || !mins.length || !maxs.length) return null;
+    const pos = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+    const mins = mult.map((x) => pos(x.min_stake)).filter((n): n is number => n !== null);
+    const maxs = mult.map((x) => pos(x.max_stake)).filter((n): n is number => n !== null);
+    const defs = mult.map((x) => pos(x.default_stake)).filter((n): n is number => n !== null);
+    if (!multipliers.length) return null;
     return {
       symbol,
       multipliers,
-      minStake: Math.max(...mins),
-      maxStake: Math.min(...maxs),
+      minStake: mins.length ? Math.max(...mins) : null,
+      maxStake: maxs.length ? Math.min(...maxs) : null,
+      defaultStake: defs.length ? Math.max(...defs) : null,
       cancellation: [...new Set(mult.flatMap((x) => (Array.isArray(x.cancellation_range) ? x.cancellation_range.map(String) : [])))],
       types: [...new Set(mult.map((x) => x.contract_type as "MULTUP" | "MULTDOWN"))],
     };

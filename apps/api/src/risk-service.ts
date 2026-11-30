@@ -75,7 +75,8 @@ const DERIV_CURRENCIES = ["USD", "EUR", "GBP", "AUD"];
 const SPIKE_FAMILIES = new Set(["boom-crash", "jump"]);
 
 export interface SyntheticTerms {
-  spec: MultiplierContractSpec;
+  /** Stake limits filled in from Deriv's quote when contracts_for omits them. */
+  spec: MultiplierContractSpec & { minStake: number; maxStake: number };
   commissionRate: number;
   stopOutFraction: number;
   checkedAt: number;
@@ -127,13 +128,21 @@ export function createRiskService(store: Store, load: Loader, now: () => number 
     if (!opts.provider?.getMultiplierSpec || !opts.provider.previewContract) throw new SizingError("Contract terms are unavailable (no Deriv feed).", "unknown_instrument");
     const spec = await opts.provider.getMultiplierSpec(apiSymbol);
     if (!spec || !spec.types.includes(type)) throw new SizingError(`Deriv offers no ${type === "MULTUP" ? "Up" : "Down"} multiplier contract on this index, so it cannot be sized.`, "unknown_instrument");
-    const stake = Math.min(100, spec.maxStake);
+    // A 10-unit quote prices the commission precisely; fall back to Deriv's default stake if refused.
     const multiplier = spec.multipliers[Math.floor(spec.multipliers.length / 2)]!;
-    const r = (await opts.provider.previewContract({ amount: stake, basis: "stake", contract_type: type, currency, underlying_symbol: apiSymbol, multiplier })) as { proposal?: { commission?: number; limit_order?: { stop_out?: { order_amount?: number } } }; error?: { message?: string } };
+    type Quote = { proposal?: { commission?: number; limit_order?: { stop_out?: { order_amount?: number } }; contract_details?: { minimum_stake?: string; maximum_stake?: string }; validation_params?: { stake?: { min?: string; max?: string } } }; error?: { message?: string } };
+    const ask = async (amount: number) => (await opts.provider!.previewContract!({ amount, basis: "stake", contract_type: type, currency, underlying_symbol: apiSymbol, multiplier })) as Quote;
+    let stake = Math.min(Math.max(10, spec.minStake ?? 0), spec.maxStake ?? 10);
+    let r = await ask(stake);
+    if (!r.proposal && spec.defaultStake) r = await ask((stake = spec.defaultStake));
     const p = r.proposal;
     if (!p || typeof p.commission !== "number") throw new SizingError(`Deriv did not price this contract${r.error?.message ? `: ${r.error.message}` : ""}.`, "unknown_instrument");
+    const num = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
+    const minStake = spec.minStake ?? num(p.contract_details?.minimum_stake) ?? num(p.validation_params?.stake?.min);
+    const maxStake = spec.maxStake ?? num(p.contract_details?.maximum_stake) ?? num(p.validation_params?.stake?.max);
+    if (minStake === null || maxStake === null) throw new SizingError("Deriv did not state the stake limits for this contract, so it cannot be sized.", "unknown_instrument");
     const stopOut = Math.abs(Number(p.limit_order?.stop_out?.order_amount ?? stake));
-    const terms = { spec, commissionRate: p.commission / (stake * multiplier), stopOutFraction: Math.min(1, stopOut / stake), checkedAt: nowS() };
+    const terms = { spec: { ...spec, minStake, maxStake }, commissionRate: p.commission / (stake * multiplier), stopOutFraction: Math.min(1, stopOut / stake), checkedAt: nowS() };
     termsCache.set(key, terms);
     return terms;
   }

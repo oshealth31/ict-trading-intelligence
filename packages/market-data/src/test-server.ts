@@ -95,7 +95,8 @@ export async function startMockDeriv(
       }
       if (req.contracts_for) {
         const m = opts.multipliers === undefined ? { range: [50, 100, 200, 300, 500], minStake: 1, maxStake: 500, commissionRate: 0.00029, stopOutFraction: 1 } : opts.multipliers;
-        const available = m ? (["MULTUP", "MULTDOWN"] as const).map((t) => ({ contract_type: t, contract_category: "multiplier", multiplier_range: m.range, min_stake: m.minStake, max_stake: m.maxStake, cancellation_range: ["5m", "60m"] })) : [];
+        // Like the live feed: multiplier entries carry default_stake but no min/max stake.
+        const available = m ? (["MULTUP", "MULTDOWN"] as const).map((t) => ({ contract_type: t, contract_category: "multiplier", multiplier_range: m.range, default_stake: 2, cancellation_range: ["5m", "60m"] })) : [];
         return send({ msg_type: "contracts_for", contracts_for: { available } });
       }
       if (req.proposal) {
@@ -111,7 +112,8 @@ export async function startMockDeriv(
         const limit: Record<string, unknown> = { stop_out: { order_amount: -stake * m.stopOutFraction, value: String(priceFor(stake * m.stopOutFraction)) } };
         if (lo.stop_loss !== undefined) limit.stop_loss = { order_amount: -lo.stop_loss, value: String(priceFor(lo.stop_loss)) };
         if (lo.take_profit !== undefined) limit.take_profit = { order_amount: lo.take_profit, value: String(spot * (1 + ((up ? 1 : -1) * (lo.take_profit + commission)) / (stake * mult))) };
-        return send({ msg_type: "proposal", proposal: { ask_price: stake, commission, multiplier: mult, spot, limit_order: limit, validation_params: { stake: { min: String(m.minStake), max: String(m.maxStake) }, stop_loss: { min: String(commission + 0.01), max: String(stake * m.stopOutFraction) } } } });
+        if (stake < m.minStake || stake > m.maxStake) return send({ msg_type: "proposal", error: { code: "ContractBuyValidationError", message: `Stake must be between ${m.minStake} and ${m.maxStake}.` } });
+        return send({ msg_type: "proposal", proposal: { contract_details: { minimum_stake: m.minStake.toFixed(2), maximum_stake: m.maxStake.toFixed(2) }, ask_price: stake, commission, multiplier: mult, spot, limit_order: limit, validation_params: { stake: { min: String(m.minStake), max: String(m.maxStake) }, stop_loss: { min: String(commission + 0.01), max: String(stake * m.stopOutFraction) } } } });
       }
       if (req.trading_times) {
         return opts.tradingTimes ? send({ msg_type: "trading_times", trading_times: opts.tradingTimes }) : send({ msg_type: "error", error: { code: "NotAvailable", message: "No trading times in mock" } });

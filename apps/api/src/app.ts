@@ -534,7 +534,7 @@ export function buildApp(deps: AppDeps) {
     const missing: Array<{ timeframe: string; error: unknown }> = [];
     let stale = false;
     for (const tf of market === "deriv" ? MTF_TFS_DERIV : MTF_TFS) {
-      const r = await loadSeries(symbol, tf, tf === "M" ? 60 : tf === "W" ? 104 : 300);
+      const r = await loadSeries(symbol, tf, tf === "M" ? 60 : tf === "W" ? 104 : 300, { closedOnly: true });
       if (!r.ok) {
         missing.push({ timeframe: tf, error: r.body.error });
         continue;
@@ -726,7 +726,9 @@ export function buildApp(deps: AppDeps) {
       try {
         let e = await evaluateSetups(symbol, market, actor);
         // A timeframe that failed to load changes the HTF bias: retry after a pause.
-        for (let i = 0; i < 2 && e.r.missing.length; i++) {
+        const rateLimited = () => e.r.missing.some((m) => /rate limit/i.test(String(m.error ?? "")));
+        // No retry once the feed says its rate limit is reached: retrying only spends more of it.
+        for (let i = 0; i < 2 && e.r.missing.length && !rateLimited(); i++) {
           await new Promise((res) => setTimeout(res, deps.dashboardRetryMs ?? 2000));
           e = await evaluateSetups(symbol, market, actor);
         }
@@ -736,7 +738,7 @@ export function buildApp(deps: AppDeps) {
           return {
             symbol,
             ok: false,
-            error: `Could not load the ${htfGap.map((m) => m.timeframe).join("/")} chart (${String(htfGap[0]!.error ?? "no reason given")}). Statuses are hidden because the bias would be worked out without it; open Signals for this instrument.`,
+            error: `Could not load the ${htfGap.map((m) => m.timeframe).join("/")} chart (${String(htfGap[0]!.error ?? "no reason given")}). Statuses are hidden because the bias would be worked out without it.${rateLimited() ? " The feed limits how often charts can be loaded; this clears within minutes." : ""}`,
             missing: e.r.missing.map((m) => m.timeframe),
           };
         }

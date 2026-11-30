@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createCachedStore } from "./cached-store";
 import { createMemoryStore } from "./memory-store";
-import type { Store } from "./db";
+import { strictSsl, type Store } from "./db";
 
 /** Counts calls that reach the underlying store. */
 function counting(inner: Store) {
@@ -48,5 +48,14 @@ describe("cached store", () => {
     const v = (await s.getSetting("a", "x")) as { list: number[] };
     v.list.push(2);
     expect(await s.getSetting("a", "x")).toEqual({ list: [1] });
+  });
+});
+
+describe("database URL", () => {
+  it("keeps strict certificate checking explicit", () => {
+    expect(strictSsl("postgresql://u:p@h/db?sslmode=require&channel_binding=require")).toBe("postgresql://u:p@h/db?sslmode=verify-full&channel_binding=require");
+    expect(strictSsl("postgresql://u:p@h/db?x=1&sslmode=prefer")).toBe("postgresql://u:p@h/db?x=1&sslmode=verify-full");
+    expect(strictSsl("postgresql://u:p@localhost/db")).toBe("postgresql://u:p@localhost/db");
+    expect(strictSsl("postgresql://u:p@h/db?sslmode=disable")).toBe("postgresql://u:p@h/db?sslmode=disable");
   });
 });

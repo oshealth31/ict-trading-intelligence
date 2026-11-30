@@ -276,8 +276,17 @@ export interface AiMessage {
   citedFacts: string[];
 }
 
+/**
+ * The pg driver already treats sslmode=require/prefer/verify-ca as verify-full
+ * (certificate and host checked) and warns that this will change. Say so
+ * explicitly, so the strict behaviour is kept and the warning goes away.
+ */
+export function strictSsl(url: string): string {
+  return url.replace(/([?&])sslmode=(require|prefer|verify-ca)(?=&|$)/, "$1sslmode=verify-full");
+}
+
 export function createPgStore(connectionString: string): Store {
-  const pool = new pg.Pool({ connectionString, max: 5 });
+  const pool = new pg.Pool({ connectionString: strictSsl(connectionString), max: 5 });
 
   return {
     async migrate() {

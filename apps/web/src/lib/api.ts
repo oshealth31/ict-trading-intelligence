@@ -144,6 +144,35 @@ export interface CatalogueChanges {
   resumed: string[];
 }
 
+export interface ConceptResult {
+  key: string;
+  label: string;
+  question: string;
+  horizonBars: number;
+  events: number;
+  rate: number | null;
+  baselineRate: number | null;
+  diff: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+  holdoutDiff: number | null;
+  verdict: "better-than-random" | "worse-than-random" | "no-difference" | "insufficient-data";
+  summary: string;
+}
+
+export interface ConceptValidationResponse {
+  symbol: string;
+  timeframe: string;
+  family: string | null;
+  computedAt: string;
+  engineVersion: string;
+  provenance: string;
+  settingsNotes: string[];
+  validation: { bars: number; from: number | null; to: number | null; results: ConceptResult[] };
+  note: string;
+  cached?: boolean;
+}
+
 export interface SyntheticCatalogue {
   source: string;
   refreshedAt: string | null;
@@ -216,11 +245,13 @@ export const api = {
   health: () => get<Health>("/health"),
   me: () => get<{ email: string; role: string } | null>("/auth/me"),
   catalogue: () => get<SyntheticCatalogue>("/instruments/catalogue"),
+  conceptValidation: (symbol: string, tf: string, refresh = false) =>
+    get<ConceptValidationResponse>(`/validations/concepts?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}${refresh ? "&refresh=1" : ""}`),
   instruments: (market: "forex" | "deriv") =>
     get<{ instruments: DiscoveredInstrument[]; source: string; warning: string | null }>(`/instruments?market=${market}`),
   candles: (symbol: string, tf: string, count = 300) => get<CandlesResponse>(`/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),
   analysis: (symbol: string, tf: string, count = 300) =>
-    get<{ series: CandlesResponse; analysis: Analysis; market: string; notes: string[] }>(`/analysis?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),
+    get<{ series: CandlesResponse; analysis: Analysis; market: string; notes: string[]; conceptValidation?: ConceptValidationResponse | null }>(`/analysis?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),
   mtf: (symbol: string) => get<{ mtf: MultiTimeframe; missing: Array<{ timeframe: string }>; stale: boolean }>(`/analysis/mtf?symbol=${encodeURIComponent(symbol)}`),
   setups: (symbol: string) => get<{ results: Array<ModelResult & { derivStatus?: string; validation?: { verdict: Verdict; reason: string; trades: number; runId: string | null; updatedAt: number } | null }>; asOf: number | null; stale: boolean; missing: Array<{ timeframe: string }> }>(`/setups?symbol=${encodeURIComponent(symbol)}`),
   ticks: (symbol: string, count = 500) => get<{ ticks: Tick[] }>(`/ticks?symbol=${encodeURIComponent(symbol)}&count=${count}`),

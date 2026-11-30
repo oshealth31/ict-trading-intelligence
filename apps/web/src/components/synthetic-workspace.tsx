@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { familyProfile, type DerivFamily } from "@ict/core";
 import type { Analysis, MultiTimeframe } from "@ict/ict-engine";
 import { NATIVE_GRANULARITY, tickBarBlockSec } from "@ict/market-data";
-import { api, openTickStream, type CandlesResponse, type SyntheticCatalogue } from "@/lib/api";
+import { api, openTickStream, type CandlesResponse, type ConceptValidationResponse, type SyntheticCatalogue } from "@/lib/api";
+import { ConceptHistory } from "./concept-history";
 import { liveBarSpec, suddenMoveMarkers, suddenMoves, SUDDEN_MOVE_FAMILIES, SYNTH_TIMEFRAME_GROUPS } from "@/lib/synthetic";
 import type { LiveFeed } from "./candle-chart";
 import { Badge, Card, ProvenanceTag } from "./ui";
@@ -55,6 +56,7 @@ export function SyntheticWorkspace({ View }: { View: AnalysisViewComponent }) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showMoves, setShowMoves] = useState<boolean | null>(null);
+  const [concepts, setConcepts] = useState<ConceptValidationResponse | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -106,6 +108,7 @@ export function SyntheticWorkspace({ View }: { View: AnalysisViewComponent }) {
             setSeries(r.series);
             setAnalysis(r.analysis);
             setNotes(r.notes);
+            setConcepts(r.conceptValidation ?? null);
             setTicks(null);
           });
     job.catch((e: Error) => alive && setError(e.message)).finally(() => alive && setLoading(false));
@@ -201,6 +204,7 @@ export function SyntheticWorkspace({ View }: { View: AnalysisViewComponent }) {
   );
 
   const aside = inst && profile && (
+    <>
     <Card title={inst.familyLabel}>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12px]">
         <dt className="text-faint">Symbol</dt>
@@ -215,6 +219,8 @@ export function SyntheticWorkspace({ View }: { View: AnalysisViewComponent }) {
       {profile.cautions.map((c) => <p key={c} className="mt-2 text-[11px] text-gold">{c}</p>)}
       <p className="mt-2 text-[11px] text-faint">No Forex sessions or kill zones apply to synthetic indices. Liquidity means chart levels only.</p>
     </Card>
+    {tf !== "Ticks" && <ConceptHistory symbol={inst.apiSymbol} tf={tf} initial={concepts} />}
+    </>
   );
 
   return (

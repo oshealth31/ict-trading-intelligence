@@ -9,3 +9,4 @@ export * from "./levels";
 export * from "./range";
 export * from "./analyze";
 export * from "./mtf";
+export * from "./synthetic";

@@ -97,6 +97,32 @@ describe("Deriv Stage B: tick endpoints", () => {
     expect(server.received.slice(before).some((m) => m.granularity === 1800)).toBe(true);
   });
 
+  it("applies per-family engine settings to synthetic analysis (Stage D)", async () => {
+    await get("/instruments?market=deriv&refresh=1");
+    const boom = (await get("/analysis?symbol=BOOM1000&tf=1M")).json();
+    expect(boom.analysis.params.atrMethod).toBe("median");
+    expect(boom.analysis.params.spikeMultiple).toBe(6);
+    expect(boom.notes.join(" ")).toMatch(/median range/);
+    const vol = (await get("/analysis?symbol=R_75&tf=1M")).json();
+    expect(vol.analysis.params.atrMethod).toBe("wilder");
+    expect(vol.analysis.params.spikeMultiple).toBe(0);
+  });
+
+  it("validates concepts against history per instrument and timeframe, and caches the result (Stage D)", async () => {
+    const r = await get("/validations/concepts?symbol=BOOM1000&tf=1M");
+    expect(r.statusCode).toBe(200);
+    const b = r.json();
+    expect(b.family).toBe("boom-crash");
+    expect(b.cached).toBe(false);
+    expect(b.validation.results.map((x: { key: string }) => x.key)).toEqual(["fvg-fill", "swing-taken", "bos-follow-through", "ob-reaction", "sweep-reversal"]);
+    expect(b.note).toMatch(/only to this instrument/);
+    expect((await get("/validations/concepts?symbol=BOOM1000&tf=1M")).json().cached).toBe(true);
+    // Shown alongside the analysis for the same instrument and timeframe only.
+    expect((await get("/analysis?symbol=BOOM1000&tf=1M")).json().conceptValidation.symbol).toBe("BOOM1000");
+    expect((await get("/analysis?symbol=R_75&tf=1M")).json().conceptValidation).toBeNull();
+    expect((await get("/validations/concepts?symbol=BOOM1000&tf=100T")).statusCode).toBe(400);
+  });
+
   it("shows live subscription health", async () => {
     const r = (await get("/ticks/health")).json();
     expect(r.feed.provider).toBe("deriv");

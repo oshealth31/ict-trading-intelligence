@@ -24,8 +24,9 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | 10 | Hardening, optimisation and free deployment on Render | Done |
 | A | Deriv API research and dynamic instrument discovery ([notes](docs/deriv-api-research.md)) | Done |
 | B | Tick history, tick-built bars, refill after reconnect, trading hours | Done |
-| C | Synthetic chart workspace: family picker, tick/seconds bars live, 30M, sudden-move markers | **Done (awaiting approval)** |
-| D–H | Rest of the Deriv synthetic extension | Planned |
+| C | Synthetic chart workspace: family picker, tick/seconds bars live, 30M, sudden-move markers | Done |
+| D | Synthetic engine settings (spike-driven tagging, median volatility, step size) and concept validation against history | **Done (awaiting approval)** |
+| E–H | Rest of the Deriv synthetic extension | Planned |
 
 ## Demo data policy
 

@@ -70,7 +70,7 @@ export function fvgDetections(bars: Bar[], atr: Array<number | undefined>, tf: s
     }
     if (!dir) continue;
     const size = high - low;
-    if (size < p.fvgMinAtr * a) continue;
+    if (size < p.fvgMinAtr * a || size < p.minZoneSize) continue;
 
     const det: Detection = {
       id: `fvg:${tf}:${b.time}:${dir}`,

@@ -1,4 +1,4 @@
-import { atrSeries } from "./indicators";
+import { atrSeries, medianRangeSeries, suddenMoveTimes } from "./indicators";
 import { fvgDetections } from "./fvg";
 import { liquidityDetections } from "./liquidity";
 import { orderBlockDetections } from "./orderblocks";
@@ -7,7 +7,9 @@ import { cisdDetections, displacementDetections, structureDetections } from "./s
 import { findSwings, swingDetections } from "./swings";
 import { DEFAULT_PARAMS, defaultSwingStrength, stateAt, type Bar, type Detection, type Direction, type EngineParams } from "./types";
 
-export const ENGINE_VERSION = "0.4.0";
+export const ENGINE_VERSION = "0.5.0";
+
+const SPIKE_SENSITIVE = new Set(["displacement", "fvg", "bpr", "order-block", "breaker", "bos", "mss", "cisd"]);
 
 /** The swing bar's own time is stored in the id after the timeframe. */
 function swingTime(d: Detection): number {
@@ -47,7 +49,7 @@ export function analyze(input: AnalysisInput): Analysis {
   const bars = input.bars;
   const p: EngineParams = { ...DEFAULT_PARAMS, swingStrength: defaultSwingStrength(input.timeframe), ...input.params };
   const tf = input.timeframe;
-  const atr = atrSeries(bars, p.atrPeriod);
+  const atr = p.atrMethod === "median" ? medianRangeSeries(bars, Math.max(30, p.atrPeriod * 3)) : atrSeries(bars, p.atrPeriod);
   const swings = findSwings(bars, p.swingStrength);
   const lastTime = bars.at(-1)?.time ?? -Infinity;
 
@@ -93,6 +95,20 @@ export function analyze(input: AnalysisInput): Analysis {
     ...liquidity.filter((d) => d.concept !== "swing-high" && d.concept !== "swing-low"),
     ...keys,
   ].sort((a, b) => a.confirmedAt - b.confirmedAt || a.id.localeCompare(b.id));
+
+  // Sudden moves (spikes, jumps) are random on synthetic indices: patterns
+  // they create are kept and shown, but tagged so models do not read them
+  // as ICT displacement.
+  const spikes = suddenMoveTimes(bars, p.spikeMultiple);
+  if (spikes.size) {
+    for (const d of detections) {
+      if (!SPIKE_SENSITIVE.has(d.concept)) continue;
+      if (spikes.has(d.confirmedAt) || d.evidence.bars.some((t) => spikes.has(t))) {
+        d.tags.spikeDriven = true;
+        d.explanation += " Formed by a sudden move (spike or jump), which is random on this index; not treated as ICT displacement.";
+      }
+    }
+  }
 
   const lastStructure = [...structure.detections].reverse()[0] ?? null;
   const lastClose = bars.at(-1)?.close;

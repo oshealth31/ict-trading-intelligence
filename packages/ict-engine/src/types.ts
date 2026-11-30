@@ -103,6 +103,19 @@ export interface EngineParams {
   equilibriumBand: number;
   /** Only the most recent N swing levels per side are tracked as liquidity. */
   maxTrackedLevels: number;
+  /**
+   * Volatility yardstick: Wilder ATR, or the median true range of recent
+   * bars (robust to spikes, used on Boom/Crash and Jump indices).
+   */
+  atrMethod: "wilder" | "median";
+  /** Smallest zone (FVG) in price units, e.g. a few price steps on Step indices. */
+  minZoneSize: number;
+  /**
+   * Bars with a range of at least this multiple of the usual range are
+   * sudden moves (spikes, jumps); patterns they create are tagged
+   * `spikeDriven`. 0 turns this off.
+   */
+  spikeMultiple: number;
 }
 
 export const DEFAULT_PARAMS: EngineParams = {
@@ -118,6 +131,9 @@ export const DEFAULT_PARAMS: EngineParams = {
   obLookback: 5,
   equilibriumBand: 0.05,
   maxTrackedLevels: 50,
+  atrMethod: "wilder",
+  minZoneSize: 0,
+  spikeMultiple: 0,
 };
 
 /** Swing strength by timeframe: 2 intraday, 3 on 4H and above. */

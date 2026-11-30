@@ -100,3 +100,37 @@ With the Deriv Synthetic market selected, Chart analysis becomes a workspace bui
 - **Banners** for a closed market (the closed period is not filled), suspended indices, and stretches with no ticks.
 
 Checked on a phone-sized screen (412 px) against a local mock feed with generated test ticks.
+
+# Deriv Stage D — Synthetic-specific ICT detection and validation against history
+
+## Rules for synthetics (engine 0.5.0)
+
+Settings are chosen per family from the live catalogue; Forex and unlisted families keep the defaults.
+
+| Family | Setting | Why |
+|---|---|---|
+| Boom/Crash, Jump | Volatility = median true range of recent bars | A single spike inflates the usual ATR for many bars, which would hide normal patterns |
+| Boom/Crash, Jump, Bull/Bear | Bars ≥ 6× the usual range (judged on earlier bars only) are sudden moves; displacement, FVG, BPR, order block, breaker, BOS, MSS and CISD created by them are tagged `spikeDriven` | Spikes and jumps are random on these indices, not ICT displacement |
+| Step | Gaps smaller than 3 price steps are ignored; the step is the greatest common divisor of all price differences | Step indices move in fixed increments; one-step gaps are noise |
+
+Spike-driven patterns stay visible on the chart with an explanation, but the setup models never use them as evidence. The no-look-ahead property still holds (tested by comparing a prefix run with the full run).
+
+## Validation against history
+
+`GET /validations/concepts?symbol=R_75&tf=5M` (1M, 5M, 15M, 30M, 1H, 4H), shown as **History check** in the synthetic workspace. On up to 5,000 closed bars, each concept is checked after it was confirmed, against 5 random placements per event with the same geometry (same side, same distance and size measured in volatility units) at random bars of the same history:
+
+| Concept | Question |
+|---|---|
+| Fair value gaps | Does price reach the gap's midpoint within 20 bars? |
+| Swing highs/lows | Is the level traded through within 50 bars? |
+| Breaks of structure | Does price move 1× volatility with the break before 1× against, within 30 bars? |
+| Order blocks | On return to the block, does price move 1× volatility away before closing through it? |
+| Liquidity sweeps | Does price reverse 1× volatility before continuing 1×, within 30 bars? |
+
+- **Verdicts:**
+  - "Differs from random" needs at least 30 events, a 95% interval for the difference that excludes zero, and the most recent 30% of history pointing the same way.
+  - Otherwise: "no measurable difference", "worse than random" or "not enough data".
+- **Conservative rules:** a bar that reaches both levels counts against the concept, and only events with a complete outcome window count.
+- **Repeatable:** random placements are seeded per symbol and timeframe, so a run can be repeated.
+- **Caching:** results are kept for 6 hours and apply only to that instrument and timeframe.
+- **Sanity check:** on a pure random walk, all five concepts come out "no measurable difference" (every 95% range crosses zero). A concept built to work is detected as "differs from random".

@@ -99,7 +99,7 @@ describe("API with a mock Deriv feed", () => {
     expect(r.statusCode).toBe(200);
     const body = r.json();
     expect(body.market).toBe("deriv");
-    expect(body.analysis.engineVersion).toBe("0.4.0");
+    expect(body.analysis.engineVersion).toBe("0.5.0");
     const closed = body.series.candles.filter((c: { complete: boolean }) => c.complete);
     expect(body.analysis.barCount).toBe(closed.length);
     expect(body.analysis.asOf).toBe(closed.at(-1).time);

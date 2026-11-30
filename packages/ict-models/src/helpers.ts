@@ -5,7 +5,9 @@ import type { Condition, ConditionRole, Lifecycle, ModelConfig, ModelInput, Targ
 /** Detections known at the analysis' last bar (defensive: never use later ones). */
 export function known(a: Analysis | null): Detection[] {
   if (!a || a.asOf === null) return [];
-  return a.detections.filter((d) => d.confirmedAt <= a.asOf!);
+  // Patterns created by a random spike/jump on a synthetic index are shown
+  // on the chart but never used as setup evidence.
+  return a.detections.filter((d) => d.confirmedAt <= a.asOf! && !d.tags.spikeDriven);
 }
 
 export function lastAtr(bars: Bar[]): number | undefined {

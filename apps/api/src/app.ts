@@ -2,7 +2,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import { DERIV_FAMILY_PROFILES, FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind, pipSize } from "@ict/core";
 import { describeHours, diffCatalogue, ticksToCandles, forexSymbolFromApi, isOpenAt, isSupportedTimeframe, isTickTimeframe, ProviderError, TICK_TIMEFRAMES, type CatalogueChanges, type CandleSeries, type TradingHours, type MarketDataProvider, type Tick } from "@ict/market-data";
-import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ict/ict-engine";
+import { analyze, ENGINE_VERSION, keyLevels, multiTimeframe, syntheticEngineParams, type Analysis, type Bar } from "@ict/ict-engine";
+import { validateConcepts, type ConceptValidation } from "@ict/backtest";
 import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
 import { createSeriesLoader } from "./series";
@@ -78,6 +79,7 @@ export function buildApp(deps: AppDeps) {
   const now = deps.now ?? (() => Date.now());
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
+  let familyCache: { at: number; map: Map<string, string | null> } | null = null;
   const CATALOGUE_KEY = "deriv:catalogue-changes";
 
   /**
@@ -158,6 +160,7 @@ export function buildApp(deps: AppDeps) {
     if (before.length && changed) await deps.store.saveCache(CATALOGUE_KEY, JSON.stringify(changes), now());
     await deps.store.upsertInstruments(list);
     instrumentsRefreshedAt = now();
+    familyCache = null;
     return { list, changes: before.length ? changes : null };
   };
   const loadSeries = createSeriesLoader(deps.provider, deps.store, { cacheMs: deps.seriesCacheMs ?? 20_000 });
@@ -433,6 +436,30 @@ export function buildApp(deps: AppDeps) {
 
   // ---------- ICT analysis ----------
 
+  /**
+   * Family of a Deriv symbol, from the stored catalogue. Cached for a
+   * minute, cleared on every catalogue refresh, and an empty list (before
+   * the first discovery) is never cached.
+   */
+  const familyOfSymbol = async (symbol: string): Promise<string | null> => {
+    if (!familyCache || now() - familyCache.at > 60_000) {
+      const list = await deps.store.listInstruments("deriv").catch(() => []);
+      const map = new Map(list.map((i) => [i.apiSymbol, i.family]));
+      familyCache = list.length ? { at: now(), map } : null;
+      return map.get(symbol) ?? null;
+    }
+    return familyCache.map.get(symbol) ?? null;
+  };
+
+  /** Engine settings: defaults for Forex, per-family settings for synthetics (Deriv Stage D). */
+  const engineSettings = async (symbol: string, market: "forex" | "deriv", bars: Bar[], decimals: number) => {
+    if (market !== "deriv") return { params: {}, notes: [] as string[], family: null as string | null };
+    const family = await familyOfSymbol(symbol);
+    return { ...syntheticEngineParams(family, bars, decimals), family };
+  };
+
+  const conceptKey = (symbol: string, tf: string) => `concepts:${symbol}:${tf}`;
+
   /** Key levels need intraday bars with exact day boundaries: built from 1H. */
   async function keyLevelsFor(symbol: string, market: "forex" | "deriv", tf: string) {
     const r = await loadSeries(symbol, "1H", 24 * 21);
@@ -458,13 +485,24 @@ export function buildApp(deps: AppDeps) {
     // Only closed bars are analysed; the forming bar is shown but never used.
     const closed = r.data.candles.filter((c) => c.complete);
     const keys = await keyLevelsFor(symbol, market, tf);
-    const analysis = analyze({ bars: closed, timeframe: tf, keyLevels: keys.levels });
+    const settings = await engineSettings(symbol, market, closed, r.data.decimals ?? 5);
+    const analysis = analyze({ bars: closed, timeframe: tf, keyLevels: keys.levels, params: settings.params });
+    const cached = await deps.store.getCache(conceptKey(symbol, tf)).catch(() => null);
+    let conceptValidation: unknown = null;
+    if (cached) {
+      try {
+        conceptValidation = JSON.parse(cached.value);
+      } catch {
+        conceptValidation = null;
+      }
+    }
     const notes = [
       keys.note,
+      ...settings.notes,
       market === "deriv" ? "Synthetic index: liquidity levels are chart-based, not verified orders; no Forex sessions apply." : null,
       tickTf ? "Bars built from ticks. The same ICT rules are applied bar by bar; strategies are not validated on these bars yet." : null,
     ];
-    return { series: r.data, analysis, market, notes: notes.filter(Boolean) };
+    return { series: r.data, analysis, market, notes: notes.filter(Boolean), conceptValidation };
   });
 
   const MTF_TFS = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
@@ -486,7 +524,8 @@ export function buildApp(deps: AppDeps) {
       }
       if (r.data.provenance === "stale") stale = true;
       bars[tf] = r.data.candles.filter((c) => c.complete);
-      analyses.push(analyze({ bars: bars[tf]!, timeframe: tf, keyLevels: keys.levels }));
+      const settings = await engineSettings(symbol, market, bars[tf]!, r.data.decimals ?? 5);
+      analyses.push(analyze({ bars: bars[tf]!, timeframe: tf, keyLevels: keys.levels, params: settings.params }));
     }
     return { analyses, bars, missing, stale, mtf: analyses.length ? multiTimeframe(analyses) : null };
   }
@@ -534,6 +573,69 @@ export function buildApp(deps: AppDeps) {
     });
     return { ok: true as const, r, m5, results: gated };
   }
+
+  /**
+   * Concept validation against history (Deriv Stage D): how each ICT concept
+   * behaved on this instrument and timeframe compared with random
+   * placements. Computed on request from up to 5,000 closed bars and kept
+   * for 6 hours. Results apply only to this instrument and timeframe.
+   */
+  const CONCEPT_TFS = ["1M", "5M", "15M", "30M", "1H", "4H"];
+  type ConceptCheck = { ok: true; data: Record<string, unknown> } | { ok: false; status: number; error: string };
+  const conceptJobs = new Map<string, Promise<ConceptCheck>>();
+  const runConceptCheck = async (symbol: string, tf: string, refresh: boolean): Promise<ConceptCheck> => {
+    const key = conceptKey(symbol, tf);
+    const cached = await deps.store.getCache(key).catch(() => null);
+    if (cached && !refresh && now() - cached.fetchedAt < 6 * 3600_000) {
+      try {
+        const v = JSON.parse(cached.value) as Record<string, unknown>;
+        if (v.engineVersion === ENGINE_VERSION) return { ok: true as const, data: { ...v, cached: true } };
+      } catch {
+        /* recompute */
+      }
+    }
+    let job = conceptJobs.get(key);
+    if (!job) {
+      job = (async (): Promise<ConceptCheck> => {
+        const r = await loadSeries(symbol, tf, 5000);
+        if (!r.ok) return { ok: false as const, status: r.status, error: String(r.body.error) };
+        const market = marketOf(symbol);
+        const closed = r.data.candles.filter((c) => c.complete);
+        const settings = await engineSettings(symbol, market, closed, r.data.decimals ?? 5);
+        const analysis = analyze({ bars: closed, timeframe: tf, params: settings.params });
+        // Seed from the symbol and timeframe: repeatable, and independent per instrument.
+        let seed = 7;
+        for (const ch of `${symbol}|${tf}`) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+        await new Promise((res) => setImmediate(res));
+        const validation: ConceptValidation = validateConcepts(closed, analysis, { seed });
+        const data = {
+          symbol,
+          timeframe: tf,
+          market,
+          family: settings.family,
+          engineVersion: ENGINE_VERSION,
+          computedAt: new Date(now()).toISOString(),
+          provenance: r.data.provenance,
+          settingsNotes: settings.notes,
+          validation,
+          note: "Results apply only to this instrument and timeframe and say nothing about future profit.",
+        };
+        await deps.store.saveCache(key, JSON.stringify(data), now()).catch(() => undefined);
+        return { ok: true as const, data: { ...data, cached: false } };
+      })().finally(() => conceptJobs.delete(key));
+      conceptJobs.set(key, job);
+    }
+    return job;
+  };
+
+  app.get<{ Querystring: { symbol?: string; tf?: string; refresh?: string } }>("/validations/concepts", async (req, reply) => {
+    const { symbol, tf = "5M" } = req.query;
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    if (!CONCEPT_TFS.includes(tf)) return reply.code(400).send({ error: `Concept checks run on ${CONCEPT_TFS.join(", ")} (bars built from ticks are checked in Stage G).` });
+    const r = await runConceptCheck(symbol, tf, req.query.refresh === "1");
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    return r.data;
+  });
 
   app.get<{ Querystring: { symbol?: string; market?: string } }>("/setups", async (req, reply) => {
     const { symbol } = req.query;
@@ -983,6 +1085,14 @@ export function buildApp(deps: AppDeps) {
       const s = await deps.provider.getTickCandles("1HZ75V", "100T", { count: 50 });
       return { bars: s.candles.length, complete: s.candles.filter((c) => c.complete).length, first: s.candles[0]?.time, ticksKept: s.tickReport?.kept, gaps: s.tickReport?.gaps.length };
     });
+    for (const [sym, tf] of [["R_75", "5M"], ["BOOM1000", "1M"], ["stpRNG", "5M"]] as const) {
+      await step(`concept check ${sym} ${tf}`, async () => {
+        const r = await runConceptCheck(sym, tf, true);
+        if (!r.ok) return { error: r.error };
+        const v = r.data.validation as ConceptValidation;
+        return { family: r.data.family, bars: v.bars, settings: r.data.settingsNotes, results: v.results.map((x) => `${x.key}: ${x.verdict} (${x.events} ev, ${x.rate === null ? "-" : Math.round(x.rate * 100)}% vs ${x.baselineRate === null ? "-" : Math.round(x.baselineRate * 100)}%, ci ${x.ciLow === null ? "-" : Math.round(x.ciLow * 100)}..${x.ciHigh === null ? "-" : Math.round(x.ciHigh * 100)})`) };
+      });
+    }
     await step("trading hours", async () => {
       const h = await tradingHours();
       if (!h) return { available: false };

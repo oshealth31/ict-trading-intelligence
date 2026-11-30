@@ -1,6 +1,6 @@
 import { stateAt, type Detection, type Direction } from "@ict/ict-engine";
 import { finish } from "./finish";
-import { biasGate, cond, known, lookbackStart, makePlan, rrCondition, sweepMssEntry } from "./helpers";
+import { biasGate, cond, known, lookbackStart, makePlan, rrCondition, summarise, sweepMssEntry } from "./helpers";
 import { ict2022, ote, sweepMss, unicorn } from "./models";
 import { DEFAULT_MODEL_CONFIG, type Condition, type ModelConfig, type ModelDefinition, type ModelId, type ModelInput, type TradePlan } from "./types";
 
@@ -261,6 +261,33 @@ export const silverBulletUtc: ModelDefinition = {
 
 // ---------------------------------------------------------------------------
 
+/**
+ * Boom/Crash direction rule (approved 30 Nov 2026): on Boom indices only
+ * sells, on Crash indices only buys, for every strategy. A setup in the
+ * spike direction would amount to waiting for the next spike, i.e.
+ * predicting its timing, so it becomes No trade with this reason.
+ */
+export function withDriftRule(model: ModelDefinition): ModelDefinition {
+  return {
+    ...model,
+    evaluate(input) {
+      const r = model.evaluate.call(model, input);
+      const side = input.synthetic ? spikeSideOf(input.synthetic.symbol, input.synthetic.family) : null;
+      if ((side !== "up" && side !== "down") || r.direction === null) return r;
+      const allowed = side === "up" ? "bearish" : "bullish";
+      const label = "Direction allowed for this index";
+      const why = side === "up" ? "Boom index: sells only. A buy would be trading towards the next spike, which means predicting its timing." : "Crash index: buys only. A sell would be trading towards the next spike, which means predicting its timing.";
+      if (r.direction === allowed) {
+        if (r.conditions.some((c) => c.id === "direction")) return r;
+        const conditions = [cond("drift", label, "gate", "pass", why), ...r.conditions];
+        return { ...r, conditions, ...summarise(conditions) };
+      }
+      const conditions = [cond("drift", label, "gate", "fail", why), ...r.conditions];
+      return { ...r, conditions, ...summarise(conditions), status: "No trade", direction: null, plan: null, lifecycle: { state: "pending" }, confirmedAt: null };
+    },
+  };
+}
+
 export type StrategyRole = "recommend" | "evaluate-only";
 
 export interface SyntheticStrategy {
@@ -276,15 +303,15 @@ const STEADY = ["volatility", "volatility-1s", "step", "range-break", "daily-tre
 
 /** The nine synthetic strategies, in display order. */
 export const SYNTHETIC_STRATEGIES: SyntheticStrategy[] = [
-  { model: structureContinuation, role: "recommend", families: "all" },
-  { model: sweepMss, role: "recommend", families: "all" },
-  { model: displacementFvg, role: "recommend", families: [...STEADY, "jump"], excludedReason: "On Boom/Crash nearly every displacement is a spike, which is random." },
-  { model: obRetest, role: "recommend", families: "all" },
-  { model: ote, role: "recommend", families: "all" },
-  { model: unicorn, role: "recommend", families: STEADY, excludedReason: "Breakers on spike and jump indices are mostly created by random sudden moves." },
-  { model: postSpike, role: "recommend", families: ["boom-crash", "jump"], excludedReason: "Only Boom, Crash and Jump indices have sudden moves to react to." },
-  { model: ict2022, role: "evaluate-only", families: "all" },
-  { model: silverBulletUtc, role: "evaluate-only", families: "all" },
+  { model: withDriftRule(structureContinuation), role: "recommend", families: "all" },
+  { model: withDriftRule(sweepMss), role: "recommend", families: "all" },
+  { model: withDriftRule(displacementFvg), role: "recommend", families: [...STEADY, "jump"], excludedReason: "On Boom/Crash nearly every displacement is a spike, which is random." },
+  { model: withDriftRule(obRetest), role: "recommend", families: "all" },
+  { model: withDriftRule(ote), role: "recommend", families: "all" },
+  { model: withDriftRule(unicorn), role: "recommend", families: STEADY, excludedReason: "Breakers on spike and jump indices are mostly created by random sudden moves." },
+  { model: withDriftRule(postSpike), role: "recommend", families: ["boom-crash", "jump"], excludedReason: "Only Boom, Crash and Jump indices have sudden moves to react to." },
+  { model: withDriftRule(ict2022), role: "evaluate-only", families: "all" },
+  { model: withDriftRule(silverBulletUtc), role: "evaluate-only", families: "all" },
 ];
 
 export const SYNTHETIC_MODEL_IDS: ModelId[] = SYNTHETIC_STRATEGIES.map((s) => s.model.id);

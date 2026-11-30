@@ -45,7 +45,7 @@ lines.push(
   "",
 );
 for (const x of SYNTHETIC_STRATEGIES) {
-  if (MODELS.includes(x.model)) continue; // shared models are described above
+  if (MODELS.some((m) => m.id === x.model.id)) continue; // shared models are described above
   const m = x.model;
   lines.push(`## ${m.name}`, "", m.summary, "", `Synthetic only · entry timeframe ${m.entryTimeframe} · ${x.role === "recommend" ? "may recommend once validated" : "evaluated only"}`, "", "**Conditions (in order)**", "");
   m.conditions.forEach((c, i) => lines.push(`${i + 1}. ${c}`));

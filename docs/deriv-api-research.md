@@ -152,6 +152,6 @@ The nine synthetic strategies (chosen 30 Nov 2026) and the rules around them are
 | Silver Bullet (15:00–16:00 UTC) | Evaluated only | All |
 
 - **Recommendation gate** (API, alerts and AI analyst alike): a recommendation needs a confirmed setup **and** a strategy validated by its own backtest on that index, and never comes from an evaluated-only strategy. Otherwise the setup is labelled "study only" with the reason, and no BUY/SELL wording is used.
-- **Post-spike structure:** on Boom it only sells and on Crash it only buys. Trading towards the next spike would mean predicting its timing.
+- **Boom/Crash direction rule (approved 30 Nov 2026):** every strategy, not just post-spike structure, may only sell on Boom and only buy on Crash. Trading towards the next spike would mean predicting its timing; a setup the other way becomes No trade with that reason.
 - **Stop buffers:** 1.5× ATR on Boom/Crash, 1× on Jump, 0.3× on Step, 0.2× elsewhere. Contract-level buffers follow in Stage F.
 - **Backtests:** synthetic backtests run the family's strategies with the same engine and strategy settings as live analysis.

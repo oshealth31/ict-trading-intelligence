@@ -138,3 +138,28 @@ describe("Silver Bullet (UTC window)", () => {
     expect(r.status).toBe("Confirmed setup");
   });
 });
+
+describe("Boom/Crash direction rule (all strategies)", () => {
+  const ob = (direction: "bullish" | "bearish") =>
+    det("order-block", { confirmedAt: t(45), formedAt: t(41), direction, low: direction === "bullish" ? 99.5 : 101, high: direction === "bullish" ? 100 : 101.5, tags: { meanThreshold: direction === "bullish" ? 99.75 : 101.25 } });
+  const retest = SYNTHETIC_STRATEGIES.find((s) => s.model.id === "ob-retest")!.model;
+  const run = (symbol: string, family: string, dir: "bullish" | "bearish") =>
+    retest.evaluate({ ...input({ bars: bars60, dets: [ob(dir)], ctxDets: [pool(104, "buy-side", t(10)), pool(95, "sell-side", t(10))], market: "deriv", mtf: mtf(dir) }), synthetic: syn(symbol, family) });
+
+  it("turns a buy on Boom and a sell on Crash into No trade, with the reason", () => {
+    const boomBuy = run("BOOM500", "boom-crash", "bullish");
+    expect(boomBuy.status).toBe("No trade");
+    expect(boomBuy.plan).toBeNull();
+    expect(boomBuy.conditions[0]).toMatchObject({ id: "drift", result: "fail" });
+    expect(boomBuy.reasonsAgainst.join(" ")).toMatch(/sells only/);
+    expect(run("CRASH500", "boom-crash", "bearish").status).toBe("No trade");
+  });
+
+  it("keeps sells on Boom, buys on Crash, and leaves other families alone", () => {
+    expect(run("BOOM500", "boom-crash", "bearish").conditions[0]).toMatchObject({ id: "drift", result: "pass" });
+    expect(run("CRASH500", "boom-crash", "bullish").status).not.toBe("No trade");
+    const vol = run("R_75", "volatility", "bullish");
+    expect(vol.conditions.some((c) => c.id === "drift")).toBe(false);
+    expect(vol.status).not.toBe("No trade");
+  });
+});

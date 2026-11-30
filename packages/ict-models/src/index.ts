@@ -10,7 +10,12 @@ export * from "./synthetic";
 import { SYNTHETIC_STRATEGIES } from "./synthetic";
 
 /** Every model, Forex and synthetic, without duplicates (for backtests and the library). */
-export const ALL_MODELS = [...MODELS, ...SYNTHETIC_STRATEGIES.map((s) => s.model).filter((m) => !MODELS.includes(m))];
+export const ALL_MODELS = [...MODELS, ...SYNTHETIC_STRATEGIES.map((s) => s.model).filter((m) => !MODELS.some((x) => x.id === m.id))];
+
+/** Models a market runs: Forex the seven, synthetics their own (wrapped) versions. */
+export function modelsFor(market: "forex" | "deriv") {
+  return market === "deriv" ? SYNTHETIC_STRATEGIES.map((s) => s.model) : MODELS;
+}
 
 /** Runs every enabled model. Per-model config overrides the shared config. */
 export function evaluateAll(input: ModelInput, perModel: Partial<Record<ModelId, Partial<ModelConfig>>> = {}): ModelResult[] {

@@ -1,5 +1,5 @@
 import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar, type EngineParams, type MultiTimeframe } from "@ict/ict-engine";
-import { ALL_MODELS, type ModelConfig, type ModelId, type ModelResult } from "@ict/ict-models";
+import { modelsFor, type ModelConfig, type ModelId, type ModelResult } from "@ict/ict-models";
 import { dailyToMonthly, dailyToWeekly } from "@ict/market-data";
 import { DEFAULT_RULES, stepTrade, type SimRules, type SimTrade } from "./simulate";
 
@@ -60,7 +60,7 @@ function closedCount(bars: Bar[], seconds: number, t: number, from: number): num
 export async function replay(input: ReplayInput): Promise<ReplayResult> {
   const rules: SimRules = { ...DEFAULT_RULES, sessions: input.market === "forex" ? "forex" : "utc-blocks", ...input.rules };
   const W = input.window ?? 300;
-  const models = ALL_MODELS.filter((m) => input.models.includes(m.id));
+  const models = modelsFor(input.market).filter((m) => input.models.includes(m.id));
   const base = input.bars["5M"];
   const keyConv = input.market === "forex" ? "forex-ny-17" : "utc";
 

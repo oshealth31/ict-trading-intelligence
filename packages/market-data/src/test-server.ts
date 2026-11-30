@@ -35,6 +35,8 @@ export async function startMockDeriv(
      * ticks up to `end` (counted back from end).
      */
     tickHistory?: () => Array<[number, number]>;
+    /** Most ticks one history request returns (the live feed gives about 2,000). */
+    historyPageCap?: number;
     /** Raw trading_times payload to return. */
     tradingTimes?: unknown;
   } = {},
@@ -94,7 +96,7 @@ export async function startMockDeriv(
         const all = opts.tickHistory();
         const end = req.end && req.end !== "latest" ? Number(req.end) : Infinity;
         const start = req.start !== undefined ? Number(req.start) : -Infinity;
-        const count = Number(req.count ?? 5000);
+        const count = Math.min(Number(req.count ?? 5000), opts.historyPageCap ?? Infinity);
         const inRange = all.filter(([e]) => e >= start && e <= end).slice(-count);
         return send({ msg_type: "history", history: { prices: inRange.map((x) => x[1]), times: inRange.map((x) => x[0]) }, pip_size: 2 });
       }

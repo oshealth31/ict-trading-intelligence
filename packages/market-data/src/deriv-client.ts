@@ -89,6 +89,8 @@ interface TickSub {
 const OPEN = 1;
 const MAX_COUNT = 5000;
 const MAX_RANGE_TICKS = 50_000;
+/** Tick-built bars read at most this many ticks (about 10 requests). */
+const TICK_CANDLE_MAX_TICKS = 20_000;
 
 /**
  * Deriv market-data provider over the documented public WebSocket.
@@ -451,9 +453,11 @@ export class DerivClient implements MarketDataProvider {
   }
 
   /**
-   * Pages through ticks_history (5,000 ticks per request). Works whichever
-   * way the provider counts a full page (back from end or forward from
-   * start), and stops at maxTicks, keeping the newest.
+   * Pages through ticks_history. The live feed answers with at most about
+   * 2,000 ticks per request (checked 2026-11-30), newest first, whatever
+   * count is asked for, so a short page does not mean the range is done:
+   * paging continues back from the oldest tick received until the start is
+   * reached, a page comes back empty, or maxTicks (newest kept) is hit.
    */
   private async fetchTickPages(symbol: string, o: TickRangeOptions): Promise<{ ticks: Tick[]; decimals: number | null; pages: number; truncated: boolean }> {
     const cap = Math.max(1, Math.min(o.maxTicks ?? 20_000, MAX_RANGE_TICKS));
@@ -463,7 +467,7 @@ export class DerivClient implements MarketDataProvider {
     let pages = 0;
     let decimals: number | null = null;
     let truncated = false;
-    const maxPages = Math.ceil(cap / MAX_COUNT) + 2;
+    const maxPages = Math.ceil(cap / 1000) + 2;
     while (pages < maxPages) {
       const want = Math.min(MAX_COUNT, cap - all.size);
       if (want <= 0) {
@@ -478,14 +482,14 @@ export class DerivClient implements MarketDataProvider {
       const batch = this.parseHistory(symbol, msg).filter((t) => (start === undefined || t.epoch >= start) && (end === "latest" || t.epoch <= end));
       const before = all.size;
       for (const t of batch) all.set(t.epoch, t);
-      if (batch.length < want || all.size === before) break;
+      if (!batch.length || all.size === before) break;
       const first = batch[0]!.epoch;
       const last = batch[batch.length - 1]!.epoch;
       if (start === undefined || first > start) {
-        end = first - 1; // provider counted back from end
+        end = first - 1; // keep going back from the oldest tick received
         if (start !== undefined && end < start) break;
-      } else if (end === "latest" || last < end) {
-        start = last + 1; // provider counted forward from start
+      } else if (batch.length === want && (end === "latest" || last < end)) {
+        start = last + 1; // a provider that counts forward from start
       } else break;
     }
     if (all.size >= cap && o.start !== undefined) truncated = true;
@@ -515,7 +519,7 @@ export class DerivClient implements MarketDataProvider {
       const span = Math.ceil(count * tf.n * interval * 1.1);
       start = Math.floor((now - span) / TICK_BAR_BLOCK_SEC) * TICK_BAR_BLOCK_SEC;
     }
-    const range = await this.getTickRange(symbol, { start, maxTicks: MAX_RANGE_TICKS, isOpen: opts.isOpen });
+    const range = await this.getTickRange(symbol, { start, maxTicks: TICK_CANDLE_MAX_TICKS, isOpen: opts.isOpen });
     let ticks = range.ticks;
     if (tf.kind === "ticks" && range.truncated && ticks.length) {
       // The oldest ticks were cut: begin at the next whole block so counts stay exact.

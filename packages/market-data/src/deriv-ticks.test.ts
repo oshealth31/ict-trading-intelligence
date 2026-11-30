@@ -22,18 +22,18 @@ describe("Deriv Stage B: tick history, refill and watchdog", () => {
   });
 
   const setup = async (history: Array<[number, number]>, opts: Partial<ConstructorParameters<typeof DerivClient>[0]> = {}, nowSec = T0 + 100_000) => {
-    server = await startMockDeriv(0, { tickHistory: () => history });
+    server = await startMockDeriv(0, { tickHistory: () => history, historyPageCap: 2000 });
     let now = nowSec * 1000;
     client = new DerivClient({ url: server.url, backoffBaseMs: 20, backoffMaxMs: 50, requestTimeoutMs: 2000, now: () => now, ...opts });
     return { setNow: (s: number) => (now = s * 1000) };
   };
 
-  it("pages back through tick history (5,000 per request) without duplicates", async () => {
+  it("pages back through tick history when the feed returns short pages (about 2,000), without duplicates", async () => {
     const history = Array.from({ length: 12_000 }, (_, i) => [T0 + i * 2, 100 + i] as [number, number]);
     await setup(history);
     const r = await client.getTickRange("R_75", { start: T0, maxTicks: 20_000 });
     expect(r.ticks).toHaveLength(12_000);
-    expect(r.pages).toBe(3);
+    expect(r.pages).toBe(6); // six pages of 2,000; the sixth reaches the start, so no extra request
     expect(r.truncated).toBe(false);
     expect(r.report.intervalSec).toBe(2);
     expect(r.report.gaps).toEqual([]);

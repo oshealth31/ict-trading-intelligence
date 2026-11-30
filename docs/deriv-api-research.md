@@ -60,7 +60,7 @@ These are read-only facts about contracts; the system still has no way to buy or
 
 ## What it does
 
-- **Tick history** (`GET /ticks?symbol=R_75&minutes=15` or `&count=1000`): pages through `ticks_history` (5,000 ticks per request, up to 50,000), whichever way the feed counts a full page. Ticks are sorted; invalid, repeated and conflicting ticks (same second, different price) are dropped and counted. The first tick received wins.
+- **Tick history** (`GET /ticks?symbol=R_75&minutes=15` or `&count=1000`): pages through `ticks_history`. The live feed returns at most about 2,000 ticks per request (newest first) whatever count is asked, so paging continues back from the oldest tick received until the start time is reached (up to 50,000 ticks; bars built from ticks read at most 20,000). Ticks are sorted; invalid, repeated and conflicting ticks (same second, different price) are dropped and counted. The first tick received wins.
 - **Gaps are reported, never filled.** A gap is spacing over 5× the instrument's own median tick interval (and at least 10 s). With trading hours known, a gap during which the market was shut is labelled "closed" instead of "missing".
 - **Bars built from ticks** through `/candles`:
   - **Seconds bars** (`5S`, `10S`, `15S`, `30S`) sit on fixed UTC boundaries. A period with no ticks gets no bar.

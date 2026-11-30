@@ -117,7 +117,7 @@ Spike-driven patterns stay visible on the chart with an explanation, but the set
 
 ## Validation against history
 
-`GET /validations/concepts?symbol=R_75&tf=5M` (1M, 5M, 15M, 30M, 1H, 4H), shown as **History check** in the synthetic workspace. On up to 5,000 closed bars, each concept is checked after it was confirmed, against 5 random placements per event with the same geometry (same side, same distance and size measured in volatility units) at random bars of the same history:
+`GET /validations/concepts?symbol=R_75&tf=5M` (1M, 5M, 15M, 30M, 1H, 4H), shown as **History check** in the synthetic workspace. On up to 5,000 closed bars (candle history is paged; the live feed returns about 2,000 candles per request), each concept is checked after it was confirmed, against 5 random placements per event with the same geometry (same side, same distance and size measured in volatility units) at random bars of the same history:
 
 | Concept | Question |
 |---|---|

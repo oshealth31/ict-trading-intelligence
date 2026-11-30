@@ -558,23 +558,41 @@ export class DerivClient implements MarketDataProvider {
     return parseTradingTimes(msg);
   }
 
+  /**
+   * Candle history, paged: the live feed answers with at most about 2,000
+   * candles per request (checked 2026-11-30), so requests continue back
+   * from the oldest candle received until `count` is reached or the feed
+   * has no more.
+   */
   private async nativeCandles(symbol: string, granularity: number, count: number, end?: number): Promise<{ candles: Candle[]; decimals: number | null }> {
-    const msg = await this.request({
-      ticks_history: symbol,
-      style: "candles",
-      granularity,
-      end: end ? String(end) : "latest",
-      count: Math.min(count, MAX_COUNT),
-    });
-    const candles = (msg.candles ?? []).map((c) => ({
-      time: Number(c.epoch),
-      open: Number(c.open),
-      high: Number(c.high),
-      low: Number(c.low),
-      close: Number(c.close),
-      complete: true,
-    }));
-    return { candles, decimals: typeof msg.pip_size === "number" ? msg.pip_size : null };
+    const byTime = new Map<number, Candle>();
+    let decimals: number | null = null;
+    let e: number | "latest" = end ?? "latest";
+    const maxPages = Math.ceil(count / 1000) + 2;
+    for (let page = 0; page < maxPages && byTime.size < count; page++) {
+      const msg = await this.request({
+        ticks_history: symbol,
+        style: "candles",
+        granularity,
+        end: String(e),
+        count: Math.min(count - byTime.size, MAX_COUNT),
+      });
+      if (typeof msg.pip_size === "number") decimals = msg.pip_size;
+      const batch = (msg.candles ?? []).map((c) => ({
+        time: Number(c.epoch),
+        open: Number(c.open),
+        high: Number(c.high),
+        low: Number(c.low),
+        close: Number(c.close),
+        complete: true,
+      }));
+      const before = byTime.size;
+      for (const c of batch) if (!byTime.has(c.time)) byTime.set(c.time, c);
+      if (!batch.length || byTime.size === before) break;
+      e = Math.min(...batch.map((c) => c.time)) - 1;
+    }
+    const candles = [...byTime.values()].sort((a, b) => a.time - b.time).slice(-count);
+    return { candles, decimals };
   }
 
   async getCandles(symbol: string, timeframe: string, opts: { count?: number; end?: number } = {}): Promise<CandleSeries> {

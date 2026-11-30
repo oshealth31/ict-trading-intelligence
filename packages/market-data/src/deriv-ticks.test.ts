@@ -136,6 +136,15 @@ describe("Deriv Stage B: tick history, refill and watchdog", () => {
     expect(starts).toBeGreaterThanOrEqual(1);
   });
 
+  it("pages candle history past the feed's ~2,000-per-request limit", async () => {
+    await setup([]);
+    const before = server.received.length;
+    const s = await client.getCandles("R_75", "5M", { count: 5000 });
+    expect(s.candles).toHaveLength(5000);
+    expect(server.received.slice(before).filter((m) => m.style === "candles")).toHaveLength(3);
+    for (let i = 1; i < s.candles.length; i++) expect(s.candles[i]!.time - s.candles[i - 1]!.time).toBe(300);
+  });
+
   it("reads trading hours", async () => {
     server = await startMockDeriv(0, {
       tradingTimes: { markets: [{ name: "Derived", submarkets: [{ name: "Forex Basket", symbols: [{ name: "EUR Basket", underlying_symbol: "WLDEUR", times: { open: ["00:00:00"], close: ["23:59:59"] }, trading_days: ["Mon", "Tue", "Wed", "Thu", "Fri"] }] }] }] },

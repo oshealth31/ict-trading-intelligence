@@ -76,7 +76,7 @@ export async function startMockDeriv(
       if (req.ticks_history === "BAD") return send({ msg_type: "history", error: { code: "InvalidSymbol", message: "Symbol BAD invalid." } });
       if (req.ticks_history && req.style === "candles") {
         const g = Number(req.granularity ?? 60);
-        const count = Number(req.count ?? 10);
+        const count = Math.min(Number(req.count ?? 10), opts.historyPageCap ?? Infinity);
         const e0 = req.end && req.end !== "latest" ? Number(req.end) : endEpoch();
         const end = e0 - (e0 % g);
         if (opts.candles) return send({ msg_type: "candles", candles: opts.candles(g, end, count), pip_size: 5 });

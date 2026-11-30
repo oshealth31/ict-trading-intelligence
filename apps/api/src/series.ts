@@ -21,10 +21,14 @@ export type SeriesResult = { ok: true; data: LoadedSeries } | { ok: false; statu
  * stored bars labelled "stale" when the feed is down. Results are cached
  * briefly so the multi-timeframe view does not hammer the provider.
  */
-export function createSeriesLoader(provider: MarketDataProvider, store: Store, opts: { cacheMs?: number; now?: () => number } = {}) {
+export function createSeriesLoader(provider: MarketDataProvider, store: Store, opts: { cacheMs?: number; now?: () => number; persistEveryMs?: number } = {}) {
   const cacheMs = opts.cacheMs ?? 20_000;
   const now = opts.now ?? (() => Date.now());
   const cache = new Map<string, { at: number; result: SeriesResult }>();
+  // Closed bars are stored for the "feed down" fallback, but at most this often per
+  // series, so a free serverless database can sleep between visits.
+  const persistEvery = opts.persistEveryMs ?? 30 * 60_000;
+  const persistedAt = new Map<string, number>();
 
   return async function load(symbol: string, tf: string, count: number): Promise<SeriesResult> {
     const key = `${symbol}|${tf}|${count}`;
@@ -35,7 +39,11 @@ export function createSeriesLoader(provider: MarketDataProvider, store: Store, o
     try {
       const series = await provider.getCandles(symbol, tf, { count });
       const kind = series.kind === "aggregated" ? "aggregated" : "historical";
-      await store.upsertCandles(symbol, tf, kind, provider.name, series.candles).catch(() => 0);
+      const pk = `${symbol}|${tf}`;
+      if (now() - (persistedAt.get(pk) ?? -Infinity) >= persistEvery) {
+        persistedAt.set(pk, now());
+        await store.upsertCandles(symbol, tf, kind, provider.name, series.candles).catch(() => 0);
+      }
       result = { ok: true, data: { ...series, provenance: kind, source: "provider" } };
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);

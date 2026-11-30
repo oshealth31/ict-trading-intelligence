@@ -24,19 +24,20 @@ export function authConfigFromEnv(env: NodeJS.ProcessEnv): AuthConfig | null {
 
 const key = (secret: string) => new TextEncoder().encode(secret);
 
-export async function checkCredentials(cfg: AuthConfig, email: string, password: string): Promise<boolean> {
+/** `storedHash` (a password changed in the app) takes precedence over the configured hash. */
+export async function checkCredentials(cfg: AuthConfig, email: string, password: string, storedHash?: string | null): Promise<boolean> {
   // Always run the hash check so timing does not reveal whether the email matched.
   let ok = false;
   try {
-    ok = await verify(cfg.adminPasswordHash, password);
+    ok = await verify(storedHash || cfg.adminPasswordHash, password);
   } catch {
     ok = false;
   }
   return ok && email.trim().toLowerCase() === cfg.adminEmail;
 }
 
-export async function issueSession(cfg: AuthConfig, email: string): Promise<string> {
-  return new SignJWT({ role: "admin" })
+export async function issueSession(cfg: AuthConfig, email: string, sessionVersion = 1): Promise<string> {
+  return new SignJWT({ role: "admin", sv: sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(email)
     .setIssuedAt()
@@ -44,11 +45,11 @@ export async function issueSession(cfg: AuthConfig, email: string): Promise<stri
     .sign(key(cfg.sessionSecret));
 }
 
-export async function readSession(cfg: AuthConfig, token: string | undefined): Promise<{ email: string; role: string } | null> {
+export async function readSession(cfg: AuthConfig, token: string | undefined): Promise<{ email: string; role: string; sv: number } | null> {
   if (!token) return null;
   try {
     const { payload } = await jwtVerify(token, key(cfg.sessionSecret), { algorithms: ["HS256"] });
-    return { email: String(payload.sub), role: String(payload.role) };
+    return { email: String(payload.sub), role: String(payload.role), sv: typeof payload.sv === "number" ? payload.sv : 1 };
   } catch {
     return null;
   }
@@ -78,4 +79,12 @@ export class LoginLimiter {
   reset(k: string) {
     this.hits.delete(k);
   }
+}
+
+/** Rules for a new password: long enough to resist guessing, not absurdly long. */
+export function passwordProblem(pw: string): string | null {
+  if (pw.length < 12) return "Use at least 12 characters.";
+  if (pw.length > 512) return "Use at most 512 characters.";
+  if (/^(.)\1+$/.test(pw)) return "Don't repeat a single character.";
+  return null;
 }

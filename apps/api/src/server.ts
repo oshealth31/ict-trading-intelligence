@@ -4,14 +4,18 @@ import { buildApp } from "./app";
 import { authConfigFromEnv } from "./auth";
 import { createPgStore } from "./db";
 import { createMemoryStore } from "./memory-store";
+import { createCachedStore } from "./cached-store";
 import { emailChannel, telegramChannel } from "./alerts/channels";
 
 const env = process.env;
-const port = Number(env.PORT ?? env.API_PORT ?? 4000);
+// API_PORT wins: when the API runs beside the web app in one service, PORT belongs to the web app.
+const port = Number(env.API_PORT ?? env.PORT ?? 4000);
+const host = env.API_HOST ?? "0.0.0.0";
 const url = env.DERIV_PUBLIC_WS_URL ?? "wss://api.derivws.com/trading/v1/options/ws/public";
 
 const provider = new DerivClient({ url });
-const store = env.DATABASE_URL ? createPgStore(env.DATABASE_URL) : createMemoryStore();
+// Reads are cached in memory so background checks do not keep the database awake.
+const store = env.DATABASE_URL ? createCachedStore(createPgStore(env.DATABASE_URL)) : createMemoryStore();
 const auth = authConfigFromEnv(env);
 const llm = env.ANTHROPIC_API_KEY ? new AnthropicLlm({ apiKey: env.ANTHROPIC_API_KEY, model: env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5" }) : null;
 if (!llm) console.warn("ANTHROPIC_API_KEY not set: the AI analyst returns the automatic engine summary only.");
@@ -43,10 +47,12 @@ const app = buildApp({
   channels: [telegramChannel(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID), emailChannel],
   startWatcher: env.ALERTS_WATCHER !== "off",
   alertsIntervalMs: Number(env.ALERTS_INTERVAL_SECONDS ?? 120) * 1000,
+  log: env.NODE_ENV === "production",
+  trustProxy: env.TRUST_PROXY ?? "loopback",
 });
 
 app
-  .listen({ port, host: "0.0.0.0" })
+  .listen({ port, host })
   .then((addr) => console.log(`API listening on ${addr}`))
   .catch((err) => {
     console.error(err);

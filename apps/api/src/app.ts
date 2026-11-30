@@ -16,7 +16,8 @@ import { SizingError } from "@ict/risk";
 import { createBacktestService, MAX_BARS, MIN_BARS } from "./backtest-service";
 import { EMOTIONS, MISTAKES, journalStats, validateJournal } from "./journal";
 import { validateDrawings } from "./drawings";
-import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
+import { hash as argonHash } from "@node-rs/argon2";
+import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, passwordProblem, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
 
 export interface AppDeps {
@@ -40,6 +41,12 @@ export interface AppDeps {
   /** Start the background alert watcher (server only; tests call /alerts/run). */
   startWatcher?: boolean;
   alertsIntervalMs?: number;
+  /** Structured request logging (production). */
+  log?: boolean;
+  /** Trusted proxy addresses (see trustProxy). */
+  trustProxy?: string;
+  /** Requests per minute per client before 429 (all routes). */
+  requestsPerMinute?: number;
 }
 
 declare module "fastify" {
@@ -58,7 +65,14 @@ const SYMBOL_RE = /^\w{2,30}$/;
  * exists it returns 503 rather than inventing data.
  */
 export function buildApp(deps: AppDeps) {
-  const app = Fastify({ logger: false, trustProxy: true });
+  const app = Fastify({
+    // Production logs omit cookies and auth headers.
+    logger: deps.log ? { level: "info", redact: ["req.headers.cookie", "req.headers.authorization", 'res.headers["set-cookie"]'] } : false,
+    // Only the local web app is a trusted proxy: the client address is the last
+    // X-Forwarded-For entry (added by Render's edge), and anything a client puts
+    // before it is ignored. Never "trust all": clients could fake their address.
+    trustProxy: deps.trustProxy ?? "loopback",
+  });
   const now = deps.now ?? (() => Date.now());
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
@@ -87,11 +101,42 @@ export function buildApp(deps: AppDeps) {
   app.register(cookie);
   app.decorateRequest("user", null);
 
+  // Errors: details for client mistakes (4xx), a generic message for server faults.
+  app.setErrorHandler((err: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    if (status >= 500) req.log.error({ err }, "request failed");
+    return reply.code(status).send({ error: status >= 500 ? "Something went wrong on the server. Try again." : err.message });
+  });
+
+  // A light per-client request limit across all routes.
+  const rpm = deps.requestsPerMinute ?? 600;
+  const hits = new Map<string, { n: number; reset: number }>();
+  app.addHook("onRequest", async (req, reply) => {
+    const t = now();
+    const e = hits.get(req.ip);
+    if (!e || e.reset <= t) {
+      if (hits.size > 5000) hits.clear();
+      hits.set(req.ip, { n: 1, reset: t + 60_000 });
+      return;
+    }
+    if (++e.n > rpm) return reply.code(429).send({ error: "Too many requests. Slow down for a minute." });
+  });
+
+  // Password changed in the app (cached; this API runs as a single instance).
+  let creds: { passwordHash: string; sessionVersion: number } | null | undefined;
+  const getCreds = async () => {
+    if (creds === undefined && deps.auth) creds = await deps.store.getCredentials(deps.auth.adminEmail);
+    return creds ?? null;
+  };
+
   app.addHook("preHandler", async (req, reply) => {
     const path = req.routeOptions.url ?? req.url;
     if (PUBLIC_ROUTES.has(path)) return;
     if (!deps.auth) return reply.code(503).send({ error: "Sign-in is not configured on the server (ADMIN_EMAIL, ADMIN_PASSWORD_HASH, SESSION_SECRET)." });
-    req.user = await readSession(deps.auth, req.cookies[SESSION_COOKIE]);
+    const session = await readSession(deps.auth, req.cookies[SESSION_COOKIE]);
+    // Sessions issued before the last password change are no longer valid.
+    if (session && session.sv !== ((await getCreds())?.sessionVersion ?? 1)) return reply.code(401).send({ error: "Signed out because the password was changed. Sign in again." });
+    req.user = session ? { email: session.email, role: session.role } : null;
     if (!req.user) return reply.code(401).send({ error: "Not signed in" });
   });
 
@@ -108,11 +153,12 @@ export function buildApp(deps: AppDeps) {
       await deps.store.audit(email, "login_rate_limited", { ip: req.ip });
       return reply.code(429).send({ error: "Too many attempts. Try again in 15 minutes." });
     }
-    const ok = await checkCredentials(deps.auth, email, password);
+    const stored = await getCreds();
+    const ok = await checkCredentials(deps.auth, email, password, stored?.passwordHash);
     await deps.store.audit(email.toLowerCase(), ok ? "login" : "login_failed", { ip: req.ip });
     if (!ok) return reply.code(401).send({ error: "Email or password is incorrect." });
     limiter.reset(k);
-    const token = await issueSession(deps.auth, deps.auth.adminEmail);
+    const token = await issueSession(deps.auth, deps.auth.adminEmail, stored?.sessionVersion ?? 1);
     reply.setCookie(SESSION_COOKIE, token, {
       httpOnly: true,
       secure: deps.secureCookies ?? false,
@@ -130,11 +176,37 @@ export function buildApp(deps: AppDeps) {
 
   app.get("/auth/me", async (req) => req.user);
 
+  const pwLimiter = new LoginLimiter(5, 15 * 60 * 1000);
+
+  app.post<{ Body: { current?: unknown; next?: unknown } }>("/auth/password", async (req, reply) => {
+    const auth = deps.auth!;
+    const { current, next } = req.body ?? {};
+    if (typeof current !== "string" || typeof next !== "string") return reply.code(400).send({ error: "Current and new password are required." });
+    if (!pwLimiter.allow(req.user!.email)) return reply.code(429).send({ error: "Too many attempts. Try again in 15 minutes." });
+    const stored = await getCreds();
+    if (!(await checkCredentials(auth, auth.adminEmail, current, stored?.passwordHash))) {
+      await deps.store.audit(req.user!.email, "password_change_failed", { ip: req.ip });
+      return reply.code(400).send({ error: "The current password is not correct." });
+    }
+    const problem = passwordProblem(next);
+    if (problem) return reply.code(400).send({ error: problem });
+    if (next === current) return reply.code(400).send({ error: "Choose a password different from the current one." });
+    const version = (stored?.sessionVersion ?? 1) + 1;
+    const passwordHash = await argonHash(next, { algorithm: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+    await deps.store.saveCredentials(auth.adminEmail, passwordHash, version);
+    creds = { passwordHash, sessionVersion: version };
+    pwLimiter.reset(req.user!.email);
+    await deps.store.audit(req.user!.email, "password_changed", { ip: req.ip });
+    // Keep this browser signed in; every other session is now invalid.
+    reply.setCookie(SESSION_COOKIE, await issueSession(auth, auth.adminEmail, version), { httpOnly: true, secure: deps.secureCookies ?? false, sameSite: "lax", path: "/", maxAge: SESSION_HOURS * 3600 });
+    return { ok: true };
+  });
+
   // ---------- status ----------
 
   app.get("/health", async () => ({
     status: "ok",
-    stage: 9,
+    stage: 10,
     ai: deps.llm ? "configured" : "not_configured",
     mode: "analysis-only",
     feed: deps.provider.status(),

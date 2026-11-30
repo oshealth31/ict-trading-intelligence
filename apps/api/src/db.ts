@@ -50,6 +50,8 @@ export interface Store {
   deleteBacktest(actor: string, id: string): Promise<boolean>;
   saveValidation(v: ModelValidation): Promise<void>;
   listValidations(actor: string, apiSymbol?: string): Promise<ModelValidation[]>;
+  getCredentials(email: string): Promise<{ passwordHash: string; sessionVersion: number } | null>;
+  saveCredentials(email: string, passwordHash: string, sessionVersion: number): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -606,6 +608,18 @@ export function createPgStore(connectionString: string): Store {
         ? await pool.query("SELECT * FROM model_validations WHERE actor = $1 AND api_symbol = $2", [actor, apiSymbol])
         : await pool.query("SELECT * FROM model_validations WHERE actor = $1 ORDER BY api_symbol, model_id", [actor]);
       return r.rows.map((row) => ({ actor: String(row.actor), apiSymbol: String(row.api_symbol), modelId: String(row.model_id), verdict: row.verdict, detail: row.detail ?? {}, runId: row.run_id === null ? null : String(row.run_id), updatedAt: epoch(row.updated_at)! }));
+    },
+
+    async getCredentials(email) {
+      const r = await pool.query("SELECT password_hash, session_version FROM credentials WHERE email = $1", [email]);
+      return r.rows[0] ? { passwordHash: String(r.rows[0].password_hash), sessionVersion: Number(r.rows[0].session_version) } : null;
+    },
+
+    async saveCredentials(email, passwordHash, sessionVersion) {
+      await pool.query(
+        "INSERT INTO credentials (email, password_hash, session_version, updated_at) VALUES ($1,$2,$3,now()) ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, session_version = EXCLUDED.session_version, updated_at = now()",
+        [email, passwordHash, sessionVersion],
+      );
     },
 
     close: () => pool.end(),

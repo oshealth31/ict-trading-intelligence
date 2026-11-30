@@ -5,6 +5,7 @@ import { DEFAULT_FOREX_WINDOWS } from "@ict/core";
 import { Badge, Card, PageHeader, Table, Td } from "@/components/ui";
 import { useDataMode } from "@/lib/data-mode";
 import { AlertSettingsCard } from "@/components/alert-settings";
+import { ChangePasswordCard } from "@/components/change-password";
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="flex items-center justify-between gap-4 border-b border-line py-2.5 text-[13px] last:border-0">
@@ -26,6 +27,7 @@ export default function SettingsPage() {
           <Row label="Mode"><Badge tone="gold">Analysis only — no order execution</Badge></Row>
           <Row label="Multi-user roles">Built, switched off</Row>
         </Card>
+        {user && <ChangePasswordCard />}
         <Card title="Data providers & keys">
           <Row label="API server">{health ? <Badge tone="bull">Reachable</Badge> : <Badge tone="bear">Not reachable</Badge>}</Row>
           <Row label="Deriv public market data">{feed ? <Badge tone={feed.state === "connected" ? "bull" : feed.state === "unavailable" ? "bear" : "gold"}>{feed.state}</Badge> : "—"}</Row>

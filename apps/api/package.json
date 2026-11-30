@@ -9,7 +9,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "hash-password": "tsx src/hash-password.ts"
+    "hash-password": "tsx src/hash-password.ts",
+    "build": "node build.mjs",
+    "start:prod": "node --enable-source-maps dist/server.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
@@ -29,6 +31,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
     "tsx": "^4.20.0",
     "typescript": "~5.9.3",
     "vitest": "^4.1.12",

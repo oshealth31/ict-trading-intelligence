@@ -24,6 +24,7 @@ export function createMemoryStore(): Store {
   const shots: Array<ScreenshotMeta & { actor: string; data: Buffer }> = [];
   let shotId = 0;
   const runs: BacktestRun[] = [];
+  const creds = new Map<string, { passwordHash: string; sessionVersion: number }>();
   const runBars = new Map<string, { bars: number[][]; decimals: number | null }>();
   let runId = 0;
   const validations = new Map<string, ModelValidation>();
@@ -213,6 +214,12 @@ export function createMemoryStore(): Store {
     },
     async listValidations(actor, apiSymbol) {
       return [...validations.values()].filter((v) => v.actor === actor && (!apiSymbol || v.apiSymbol === apiSymbol)).map((v) => structuredClone(v));
+    },
+    async getCredentials(email) {
+      return creds.get(email) ?? null;
+    },
+    async saveCredentials(email, passwordHash, sessionVersion) {
+      creds.set(email, { passwordHash, sessionVersion });
     },
     async close() {},
   };

@@ -1,60 +1,59 @@
-# Render Blueprint (not yet applied). Review plans before deploying:
-# Render's free Postgres expires after a limited period; use a paid plan to keep data.
-envVarGroups:
-  - name: ict-shared
-    envVars:
-      - key: SESSION_SECRET
-        generateValue: true
-      - key: NODE_VERSION
-        value: "22"
-
-databases:
-  - name: ict-db
-    databaseName: ict
-    user: ict
-    plan: free
-
+# Render Blueprint: one free web service running both the API and the web app.
+#
+# Why one service: Render's free instance hours (750 a month) are shared by all
+# free services in a workspace, and going over suspends every free service for
+# the rest of the month. One service uses half the hours of two.
+#
+# Database: Render's free Postgres is deleted after 30 days, so DATABASE_URL
+# points to a free Neon project instead (no time limit). Paste it in the
+# Render dashboard; it is never stored in this repository.
+#
+# Keep-awake: .github/workflows/keep-awake.yml pings /api/health during
+# trading hours only, so the service sleeps at night and at weekends.
 services:
   - type: web
-    name: ict-api
+    name: ict-trading-intelligence
     runtime: node
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile
-    startCommand: pnpm --filter @ict/api start
-    healthCheckPath: /health
+    region: frankfurt
+    # Dev dependencies are needed to build (NODE_ENV=production would skip them).
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false && pnpm --filter @ict/api build && pnpm --filter @ict/web build
+    startCommand: node scripts/start.mjs
+    healthCheckPath: /api/health
+    autoDeploy: true
     envVars:
-      - fromGroup: ict-shared
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
+      # The web app forwards /api/* to the API inside the same service (used at build time).
+      - key: API_URL
+        value: http://127.0.0.1:4001
+      - key: API_PORT
+        value: "4001"
+      - key: SESSION_SECRET
+        generateValue: true
       - key: DATABASE_URL
-        fromDatabase:
-          name: ict-db
-          property: connectionString
-      - key: DERIV_PUBLIC_WS_URL
-        value: wss://api.derivws.com/trading/v1/options/ws/public
+        sync: false
       - key: ADMIN_EMAIL
         sync: false
       - key: ADMIN_PASSWORD_HASH
         sync: false
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: ANTHROPIC_MODEL
-        value: claude-sonnet-5-5
+      - key: DERIV_PUBLIC_WS_URL
+        value: wss://api.derivws.com/trading/v1/options/ws/public
+      - key: ALERTS_WATCHER
+        value: "on"
+      - key: ALERTS_INTERVAL_SECONDS
+        value: "120"
+      - key: DEFAULT_DISPLAY_TIMEZONE
+        value: Africa/Gaborone
+      # Optional, free: Telegram alerts.
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_CHAT_ID
         sync: false
-
-  - type: web
-    name: ict-web
-    runtime: node
-    plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @ict/web build
-    startCommand: pnpm --filter @ict/web start
-    envVars:
-      - fromGroup: ict-shared
-      - key: NODE_ENV
-        value: production
-      # Public URL of ict-api, e.g. https://ict-api.onrender.com (needed at build time).
-      - key: API_URL
+      # Optional (paid service): Claude for the AI analyst. Without it the engine summary is used.
+      - key: ANTHROPIC_API_KEY
         sync: false
+      - key: ANTHROPIC_MODEL
+        value: claude-sonnet-5-5

@@ -229,6 +229,7 @@ export const api = {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) throw new ApiError(body.error ?? "Sign-in failed", res.status);
   },
+  changePassword: (current: string, next: string) => post<{ ok: boolean }>("/auth/password", { current, next }),
   logout: () => fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }),
 };
 

@@ -177,6 +177,16 @@ describe("Stage H: /dashboard", () => {
     expect(d.system.storage).toBe("memory");
   });
 
+  it("agrees with /setups for every strategy on each index", async () => {
+    const d = (await get("/dashboard?refresh=1")).json();
+    for (const item of d.deriv.items) {
+      const s = (await get(`/setups?symbol=${item.symbol}`)).json();
+      const fromSetups = Object.fromEntries(s.results.map((r: { modelId: string; derivStatus: string }) => [r.modelId, r.derivStatus]));
+      const fromDash = Object.fromEntries(item.strategies.map((x: { modelId: string; status: string }) => [x.modelId, x.status]));
+      expect(fromDash).toEqual(fromSetups);
+    }
+  });
+
   it("serves the cached summary within 90 seconds, and rebuilds on refresh", async () => {
     expect((await get("/dashboard")).json().cached).toBe(true);
     expect((await get("/dashboard?refresh=1")).json().cached).toBe(false);

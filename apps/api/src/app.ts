@@ -1451,6 +1451,17 @@ export function buildApp(deps: AppDeps) {
           catalogue: z.catalogue,
           validatedPairs: z.validatedPairs.length,
           risk: d.risk,
+          // Same data, evaluated again straight away: the dashboard must match the Signals view.
+          agreesWithSetups: await (async () => {
+            const first = z.items[0];
+            if (!first || first.error) return null;
+            const e = await evaluateSetups(first.symbol, "deriv", actor);
+            if (!e.ok) return null;
+            const a = Object.fromEntries(e.results.map((r) => [r.modelId, (r as { derivStatus?: string }).derivStatus]));
+            const b = Object.fromEntries(first.strategies.map((s) => [s.modelId, s.status]));
+            const diff = Object.keys(a).filter((k) => a[k] !== b[k]).map((k) => `${k}: setups ${a[k]} vs dashboard ${b[k]}`);
+            return { symbol: first.symbol, match: diff.length === 0, diff };
+          })(),
         };
       });
     }

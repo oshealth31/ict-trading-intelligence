@@ -107,7 +107,7 @@ export function ticksToTickBars(ticks: Tick[], n: number): Candle[] {
       if (t.quote > high) high = t.quote;
       if (t.quote < low) low = t.quote;
     }
-    out.push({ time: chunk[0]!.epoch, open: chunk[0]!.quote, high, low, close: chunk[chunk.length - 1]!.quote, complete: chunk.length === n });
+    out.push({ time: chunk[0]!.epoch, open: chunk[0]!.quote, high, low, close: chunk[chunk.length - 1]!.quote, complete: chunk.length === n, ticks: chunk.length, end: chunk[chunk.length - 1]!.epoch });
   }
   return out;
 }

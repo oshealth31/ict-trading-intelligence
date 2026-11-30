@@ -120,6 +120,30 @@ export function buildApp(deps: AppDeps) {
 
   /** Bars built from ticks are costly (up to 10 history requests): cached briefly. */
   const tickCandleCache = new Map<string, { at: number; data: CandleSeries }>();
+  type TickSeriesResult =
+    | { ok: true; data: CandleSeries & { provenance: "aggregated"; source: "provider"; warning: string | null } }
+    | { ok: false; status: number; body: { error: string } };
+  /** Tick bars and seconds bars, shaped like any other series for the screens. */
+  const loadTickSeries = async (symbol: string, tf: string, count: number): Promise<TickSeriesResult> => {
+    const key = `${symbol}|${tf}|${count}`;
+    const hit = tickCandleCache.get(key);
+    let series: CandleSeries;
+    if (hit && now() - hit.at < 5000) series = hit.data;
+    else {
+      try {
+        series = await deps.provider.getTickCandles(symbol, tf, { count, isOpen: await openCheck(symbol) });
+      } catch (e) {
+        const bad = e instanceof ProviderError && /invalid|bad_timeframe/i.test(`${e.code} ${e.message}`);
+        return { ok: false, status: bad ? 400 : 503, body: { error: bad ? (e as Error).message : "Tick history is unavailable right now. Nothing is shown rather than estimated." } };
+      }
+      tickCandleCache.set(key, { at: now(), data: series });
+      if (tickCandleCache.size > 200) tickCandleCache.delete(tickCandleCache.keys().next().value!);
+    }
+    const gaps = series.tickReport?.gaps ?? [];
+    const missing = gaps.filter((g) => g.reason === "missing");
+    const warning = missing.length ? `${missing.length} stretch${missing.length > 1 ? "es" : ""} with no ticks in this window (longest ${Math.max(...missing.map((g) => g.seconds))}s). No bars are drawn there; nothing is filled in.` : null;
+    return { ok: true, data: { ...series, provenance: "aggregated", source: "provider", warning } };
+  };
   /**
    * One discovery run: fetch active_symbols, record what changed since the
    * last stored list (nothing on the very first run: that is the baseline),
@@ -362,18 +386,9 @@ export function buildApp(deps: AppDeps) {
     const count = Math.min(5000, Math.max(1, Number(req.query.count ?? 300) || 300));
     if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required (provider symbol, e.g. frxEURUSD)" });
     if (isTickTimeframe(tf)) {
-      const key = `${symbol}|${tf}|${Math.min(count, 1000)}`;
-      const hit = tickCandleCache.get(key);
-      if (hit && now() - hit.at < 5000) return hit.data;
-      try {
-        const data = await deps.provider.getTickCandles(symbol, tf, { count: Math.min(count, 1000), isOpen: await openCheck(symbol) });
-        tickCandleCache.set(key, { at: now(), data });
-        if (tickCandleCache.size > 200) tickCandleCache.delete(tickCandleCache.keys().next().value!);
-        return data;
-      } catch (e) {
-        const bad = e instanceof ProviderError && /invalid|bad_timeframe/i.test(`${e.code} ${e.message}`);
-        return reply.code(bad ? 400 : 503).send({ error: bad ? (e as Error).message : "Tick history is unavailable right now. Nothing is shown rather than estimated." });
-      }
+      const r = await loadTickSeries(symbol, tf, Math.min(count, 1000));
+      if (!r.ok) return reply.code(r.status).send(r.body);
+      return r.data;
     }
     if (!isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}. Tick-built timeframes: ${TICK_TIMEFRAMES.join(", ")}` });
     const r = await loadSeries(symbol, tf, count);
@@ -435,18 +450,26 @@ export function buildApp(deps: AppDeps) {
     const { symbol, tf = "1H" } = req.query;
     const count = Math.min(2000, Math.max(50, Number(req.query.count ?? 300) || 300));
     if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
-    if (!isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}` });
+    const tickTf = isTickTimeframe(tf);
+    if (!tickTf && !isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}` });
     const market = marketOf(symbol, req.query.market);
-    const r = await loadSeries(symbol, tf, count);
+    const r = tickTf ? await loadTickSeries(symbol, tf, Math.min(count, 1000)) : await loadSeries(symbol, tf, count);
     if (!r.ok) return reply.code(r.status).send(r.body);
     // Only closed bars are analysed; the forming bar is shown but never used.
     const closed = r.data.candles.filter((c) => c.complete);
     const keys = await keyLevelsFor(symbol, market, tf);
     const analysis = analyze({ bars: closed, timeframe: tf, keyLevels: keys.levels });
-    return { series: r.data, analysis, market, notes: [keys.note, market === "deriv" ? "Synthetic index: liquidity levels are chart-based, not verified orders; no Forex sessions apply." : null].filter(Boolean) };
+    const notes = [
+      keys.note,
+      market === "deriv" ? "Synthetic index: liquidity levels are chart-based, not verified orders; no Forex sessions apply." : null,
+      tickTf ? "Bars built from ticks. The same ICT rules are applied bar by bar; strategies are not validated on these bars yet." : null,
+    ];
+    return { series: r.data, analysis, market, notes: notes.filter(Boolean) };
   });
 
   const MTF_TFS = ["M", "W", "D", "4H", "1H", "15M", "5M", "1M"];
+  /** Synthetics trade around the clock; 30M is part of their top-down view. */
+  const MTF_TFS_DERIV = ["M", "W", "D", "4H", "1H", "30M", "15M", "5M", "1M"];
 
   /** Loads every timeframe once (cached) and builds the top-down view. */
   async function computeMtf(symbol: string, market: "forex" | "deriv") {
@@ -455,7 +478,7 @@ export function buildApp(deps: AppDeps) {
     const bars: Record<string, Bar[]> = {};
     const missing: Array<{ timeframe: string; error: unknown }> = [];
     let stale = false;
-    for (const tf of MTF_TFS) {
+    for (const tf of market === "deriv" ? MTF_TFS_DERIV : MTF_TFS) {
       const r = await loadSeries(symbol, tf, tf === "M" ? 60 : tf === "W" ? 104 : 300);
       if (!r.ok) {
         missing.push({ timeframe: tf, error: r.body.error });

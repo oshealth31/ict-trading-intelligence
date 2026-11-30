@@ -208,6 +208,8 @@ export interface CandlesResponse {
   source: "provider" | "storage";
   warning?: string | null;
   validation?: { ok: boolean; removed: number; warnings: Array<{ detail: string }>; errors: Array<{ detail: string }> };
+  /** For bars built from ticks. */
+  tickReport?: { kept: number; intervalSec: number | null; gaps: Array<{ from: number; to: number; seconds: number; reason: "missing" | "closed" }> };
 }
 
 export const api = {

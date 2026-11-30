@@ -82,3 +82,21 @@ At start-up the server:
 - reads trading hours.
 
 Results are in the self-check log.
+
+# Deriv Stage C — Synthetic chart workspace
+
+With the Deriv Synthetic market selected, Chart analysis becomes a workspace built for synthetics:
+
+- **Picker grouped by family** (from the live catalogue), with closed or suspended indices marked. Your last index and timeframe are remembered on this device.
+- **Timeframes in three groups:**
+  - Time: M, W, D, 4H, 1H, **30M**, 15M, 5M, 1M;
+  - Seconds: 30S, 15S, 10S, 5S;
+  - Ticks: 1000T to 10T, plus a raw tick line.
+- **Live updates** on every intraday timeframe, including tick bars. Live tick bars follow the server's rule (N ticks, restarting at 6-hour UTC boundaries), and no tick is counted twice: each bar carries its last tick's time.
+- **ICT overlays on tick and seconds bars**, from the same engine, using closed bars only. A note says strategies are not validated on these bars yet (Stages D–E).
+- **Top-down view includes 30M** for synthetics.
+- **Family card:** what to watch, cautions, symbol and decimals, today's hours and open/closed status, and a reminder that no Forex sessions or kill zones apply.
+- **Past sudden moves** (on by default for Boom/Crash, Jump and Bull/Bear): bars whose range was at least 6× the median of the bars before them, marked with purple squares. Each bar is judged only on earlier bars. A banner says their timing is random and nothing predicts the next one.
+- **Banners** for a closed market (the closed period is not filled), suspended indices, and stretches with no ticks.
+
+Checked on a phone-sized screen (412 px) against a local mock feed with generated test ticks.

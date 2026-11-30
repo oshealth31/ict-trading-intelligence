@@ -107,7 +107,8 @@ export async function startMockDeriv(
       if (req.ticks) {
         const id = `sub-${++subCounter}`;
         subs.get(ws)!.set(String(req.ticks), id);
-        return send({ msg_type: "tick", tick: { symbol: req.ticks, epoch: 1_800_000_000, quote: 41000.5, pip_size: 2, id }, subscription: { id } });
+        const cur = opts.tickHistory?.().at(-1);
+        return send({ msg_type: "tick", tick: { symbol: req.ticks, epoch: cur?.[0] ?? 1_800_000_000, quote: cur?.[1] ?? 41000.5, pip_size: 2, id }, subscription: { id } });
       }
       if (req.forget) return send({ msg_type: "forget", forget: 1 });
       return send({ msg_type: "error", error: { code: "UnrecognisedRequest", message: "Unrecognised request" } });

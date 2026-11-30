@@ -10,7 +10,8 @@ import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
 import { api, openTickStream, type CandlesResponse } from "@/lib/api";
 import { demoChart, instrumentsFor } from "@/lib/demo-view";
-import { buildOverlays, type Layer } from "@/lib/overlays";
+import { buildOverlays, type Layer, type Overlays } from "@/lib/overlays";
+import { SyntheticWorkspace } from "@/components/synthetic-workspace";
 import { CandleChart, type LiveFeed } from "@/components/candle-chart";
 import { EvidencePanel, LayerToggles, MtfPanel, StructureSummary } from "@/components/analysis-panels";
 import Link from "next/link";
@@ -53,6 +54,10 @@ interface ViewProps {
   demo?: boolean;
   live?: LiveFeed;
   secondsPerBar?: number;
+  ticksPerBar?: number;
+  extraMarkers?: Overlays["markers"];
+  /** Shown at the top of the right-hand column. */
+  aside?: ReactNode;
   status?: ReactNode;
 }
 
@@ -77,7 +82,7 @@ function AnalysisView(p: ViewProps) {
             (p.ticks ? (
               <CandleChart points={p.ticks} decimals={p.decimals} live={p.live} />
             ) : p.bars ? (
-              <CandleChart bars={p.bars} decimals={p.decimals} demo={p.demo} live={p.live} secondsPerBar={p.secondsPerBar} overlays={overlays} focusTime={focus} />
+              <CandleChart bars={p.bars} decimals={p.decimals} demo={p.demo} live={p.live} secondsPerBar={p.secondsPerBar} ticksPerBar={p.ticksPerBar} extraMarkers={p.extraMarkers} overlays={overlays} focusTime={focus} />
             ) : null)}
         </div>
         <p className="border-t border-line px-4 py-2 text-[11px] text-faint">{p.footer}</p>
@@ -99,6 +104,7 @@ function AnalysisView(p: ViewProps) {
           </Card>
         </div>
         <div className="space-y-4">
+          {p.aside}
           {p.analysis && <StructureSummary analysis={p.analysis} decimals={p.decimals} />}
           {p.mtf ? <MtfPanel mtf={p.mtf} decimals={p.decimals} note={p.mtfNote} /> : <Card title="Multi-timeframe (top-down)"><p className="text-xs text-muted">{p.mtfNote ?? "Loading timeframes…"}</p></Card>}
         </div>
@@ -272,6 +278,14 @@ function DemoChart() {
   );
 }
 
+function LiveOrSynthetic() {
+  const { market } = useMarket();
+  return market === "deriv" ? <SyntheticWorkspace View={AnalysisView} /> : <LiveChart />;
+}
+
+export type AnalysisViewComponent = typeof AnalysisView;
+export type AnalysisViewProps = ViewProps;
+
 export default function ChartAnalysisPage() {
   const { mode, reason, feed } = useDataMode();
   return (
@@ -286,7 +300,7 @@ export default function ChartAnalysisPage() {
             : `Showing demo data: ${reason ?? "checking connection"}.`
         }
       />
-      {mode === "live" ? <LiveChart /> : <DemoChart />}
+      {mode === "live" ? <LiveOrSynthetic /> : <DemoChart />}
     </>
   );
 }

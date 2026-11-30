@@ -34,9 +34,9 @@ describe("bars from ticks", () => {
   it("builds N-tick bars and leaves the partial last bar incomplete", () => {
     const bars = ticksToTickBars([1, 3, 2, 5, 4].map((q, i) => t(100 + i, q)), 2);
     expect(bars).toEqual([
-      { time: 100, open: 1, high: 3, low: 1, close: 3, complete: true },
-      { time: 102, open: 2, high: 5, low: 2, close: 5, complete: true },
-      { time: 104, open: 4, high: 4, low: 4, close: 4, complete: false },
+      { time: 100, open: 1, high: 3, low: 1, close: 3, complete: true, ticks: 2, end: 101 },
+      { time: 102, open: 2, high: 5, low: 2, close: 5, complete: true, ticks: 2, end: 103 },
+      { time: 104, open: 4, high: 4, low: 4, close: 4, complete: false, ticks: 1, end: 104 },
     ]);
   });
 

@@ -79,6 +79,24 @@ describe("Deriv Stage B: tick endpoints", () => {
     ]);
   });
 
+  it("analyses bars built from ticks with closed bars only (Stage C)", async () => {
+    const r = await get("/analysis?symbol=R_75&tf=100T&count=50");
+    expect(r.statusCode).toBe(200);
+    const b = r.json();
+    expect(b.series.provenance).toBe("aggregated");
+    expect(b.series.candles.at(-1).ticks).toBeGreaterThan(0);
+    expect(b.notes.join(" ")).toMatch(/Bars built from ticks/);
+    expect(b.notes.join(" ")).toMatch(/no Forex sessions/);
+    const lastClosed = b.series.candles.filter((c: { complete: boolean }) => c.complete).at(-1).time;
+    expect(b.analysis.detections.every((d: { confirmedAt: number }) => d.confirmedAt <= lastClosed)).toBe(true);
+  });
+
+  it("includes 30M in the synthetic top-down view (Stage C)", async () => {
+    const before = server.received.length;
+    await get("/analysis/mtf?symbol=R_75");
+    expect(server.received.slice(before).some((m) => m.granularity === 1800)).toBe(true);
+  });
+
   it("shows live subscription health", async () => {
     const r = (await get("/ticks/health")).json();
     expect(r.feed.provider).toBe("deriv");

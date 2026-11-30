@@ -29,7 +29,14 @@ export interface Bar {
   high: number;
   low: number;
   close: number;
+  /** Tick bars: ticks already in the bar. */
+  ticks?: number;
+  /** Tick bars: epoch of the bar's last tick. */
+  end?: number;
 }
+
+/** Tick bars restart their count at these UTC boundaries (matches the server). */
+const TICK_BAR_BLOCK_SEC = 6 * 3600;
 
 export interface LiveFeed {
   /** Subscribe to ticks; returns an unsubscribe function. */
@@ -56,6 +63,8 @@ export function CandleChart({
   demo = false,
   live,
   secondsPerBar,
+  ticksPerBar,
+  extraMarkers,
   overlays,
   focusTime,
 }: {
@@ -68,6 +77,10 @@ export function CandleChart({
   demo?: boolean;
   live?: LiveFeed;
   secondsPerBar?: number;
+  /** Tick bars: a new bar starts after this many ticks (or at a 6-hour UTC boundary). */
+  ticksPerBar?: number;
+  /** Markers shown alongside the ICT overlays (e.g. past sudden moves). */
+  extraMarkers?: Overlays["markers"];
   overlays?: Overlays;
   /** Scrolls the chart to show this bar time. */
   focusTime?: number | null;
@@ -117,9 +130,12 @@ export function CandleChart({
         for (const l of overlays.lines) {
           candleSeries.createPriceLine({ price: l.price, color: l.color, lineWidth: 1, lineStyle: l.dotted ? LineStyle.Dotted : LineStyle.Dashed, axisLabelVisible: true, title: l.label });
         }
+      }
+      const allMarkers = [...(overlays?.markers ?? []), ...(extraMarkers ?? [])].sort((a, b) => a.time - b.time);
+      if (allMarkers.length) {
         createSeriesMarkers(
           candleSeries,
-          overlays.markers.map((m) => ({ ...m, time: m.time as UTCTimestamp })),
+          allMarkers.map((m) => ({ ...m, time: m.time as UTCTimestamp })),
         );
       }
     }
@@ -142,6 +158,8 @@ export function CandleChart({
     if (live) {
       let last: Bar | null = bars?.at(-1) ? { ...bars.at(-1)! } : null;
       let lastLineTime = points?.at(-1)?.time ?? 0;
+      // Tick bars: the newest tick already counted, so no tick is counted twice.
+      let lastTickEpoch = last?.end ?? last?.time ?? 0;
       unsubscribe = live.subscribe(({ epoch, quote }) => {
         if (lineSeries) {
           if (epoch < lastLineTime) return;
@@ -149,7 +167,19 @@ export function CandleChart({
           lineSeries.update({ time: epoch as UTCTimestamp, value: quote });
           return;
         }
-        if (!candleSeries || !secondsPerBar) return;
+        if (!candleSeries) return;
+        if (ticksPerBar) {
+          // Same rule as the server: N ticks per bar, restarting at each block.
+          if (epoch <= lastTickEpoch) return;
+          lastTickEpoch = epoch;
+          const block = Math.floor(epoch / TICK_BAR_BLOCK_SEC);
+          const sameBlock = last && Math.floor(last.time / TICK_BAR_BLOCK_SEC) === block;
+          if (!last || !sameBlock || (last.ticks ?? ticksPerBar) >= ticksPerBar) last = { time: epoch, open: quote, high: quote, low: quote, close: quote, ticks: 1 };
+          else last = { ...last, high: Math.max(last.high, quote), low: Math.min(last.low, quote), close: quote, ticks: (last.ticks ?? 0) + 1 };
+          candleSeries.update({ time: last.time as UTCTimestamp, open: last.open, high: last.high, low: last.low, close: last.close });
+          return;
+        }
+        if (!secondsPerBar) return;
         const bucket = Math.floor(epoch / secondsPerBar) * secondsPerBar;
         if (last && bucket < last.time) return; // never rewrite closed history
         if (!last || bucket > last.time) last = { time: bucket, open: quote, high: quote, low: quote, close: quote };
@@ -163,7 +193,7 @@ export function CandleChart({
       chartRef.current = null;
       chart.remove();
     };
-  }, [bars, points, levels, decimals, height, demo, live, secondsPerBar, overlays]);
+  }, [bars, points, levels, decimals, height, demo, live, secondsPerBar, ticksPerBar, extraMarkers, overlays]);
 
   useEffect(() => {
     const chart = chartRef.current;

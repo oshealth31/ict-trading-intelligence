@@ -25,6 +25,10 @@ export interface Candle {
    * incomplete bar as not yet known (no look-ahead, no repainting).
    */
   complete: boolean;
+  /** For bars built from ticks: how many ticks the bar holds. */
+  ticks?: number;
+  /** For tick bars: epoch of the bar's last tick. */
+  end?: number;
 }
 
 /**

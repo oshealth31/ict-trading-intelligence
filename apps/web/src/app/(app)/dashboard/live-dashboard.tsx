@@ -69,6 +69,7 @@ function ForexRow({ f, onOpen }: { f: ForexWatchItem; onOpen: (s: string) => voi
         <button onClick={() => onOpen(f.symbol)} className="font-medium hover:text-accent">{name}</button>
         {f.htfBias && <BiasPill bias={biasLabel(f.htfBias)} />}
         {f.stale && <Badge tone="bear">Stale</Badge>}
+        {f.missing.length > 0 && <span title="These timeframes could not be loaded, so the bias uses fewer timeframes than usual."><Badge tone="bear">Missing {f.missing.join("/")}</Badge></span>}
         <span className="num ml-auto text-[13px]">{f.price !== null ? formatPrice(f.price, f.decimals ?? 5) : "—"}</span>
       </div>
       {f.error ? (
@@ -122,6 +123,7 @@ function DerivRow({ x, onOpen }: { x: DerivWatchItem; onOpen: (s: string) => voi
         {family && <Badge>{family}</Badge>}
         {x.openNow === false && <Badge tone="bear">Closed</Badge>}
         {x.stale && <Badge tone="bear">Stale</Badge>}
+        {x.missing.length > 0 && <span title="These timeframes could not be loaded, so the bias uses fewer timeframes than usual."><Badge tone="bear">Missing {x.missing.join("/")}</Badge></span>}
         <span className="num ml-auto text-[13px]">{x.price !== null ? formatPrice(x.price, x.decimals ?? 2) : "—"}</span>
       </div>
       {x.error ? (

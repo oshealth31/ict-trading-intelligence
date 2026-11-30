@@ -720,7 +720,9 @@ export function buildApp(deps: AppDeps) {
 
     const evaluate = async (symbol: string, market: "forex" | "deriv") => {
       try {
-        const e = await evaluateSetups(symbol, market, actor);
+        let e = await evaluateSetups(symbol, market, actor);
+        // A timeframe that failed to load changes the HTF bias; try once more before reporting it.
+        if (e.r.missing.length) e = await evaluateSetups(symbol, market, actor);
         const base = {
           symbol,
           price: lastClose(e.r.bars["1M"]) ?? lastClose(e.r.bars["5M"]),
@@ -736,9 +738,10 @@ export function buildApp(deps: AppDeps) {
       }
     };
 
-    // Two at a time: every symbol loads all its timeframes.
-    const forex = (await mapLimit(watch.forex, 2, (s) => evaluate(s, "forex"))).map((x) => summariseForex(x));
-    const deriv = (await mapLimit(watch.deriv, 2, (s) => evaluate(s, "deriv"))).map((x) =>
+    // One symbol at a time: loading several in parallel made the feed drop the
+    // monthly and weekly requests (seen live), which silently changed the HTF bias.
+    const forex = (await mapLimit(watch.forex, 1, (s) => evaluate(s, "forex"))).map((x) => summariseForex(x));
+    const deriv = (await mapLimit(watch.deriv, 1, (s) => evaluate(s, "deriv"))).map((x) =>
       summariseDeriv({ ...x, name: instOf(x.symbol)?.name ?? null, openNow: hours?.[x.symbol] ? isOpenAt(hours, x.symbol, nowSec) : null }),
     );
 

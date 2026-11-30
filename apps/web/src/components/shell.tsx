@@ -85,6 +85,7 @@ function UserMenu() {
 }
 
 const LIVE_HINT: Record<string, string> = {
+  "/dashboard": "Sign in with the API running to see your watchlist analysed live.",
   "/live-market": "Sign in with the API running to see real Deriv prices.",
   "/chart-analysis": "Sign in with the API running to see real Deriv candles.",
   "/ai-analyst": "Answers here are the engine summary on demo candles. Sign in with the API running for real analysis.",

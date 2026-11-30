@@ -9,7 +9,8 @@ import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
 import { createSeriesLoader } from "./series";
 import { createRiskService, validateProfile } from "./risk-service";
 import { createCalendarService, validateBlackout } from "./calendar-service";
-import { filterEvents, newsWindows, type Impact } from "@ict/calendar";
+import { activeWindow, filterEvents, newsWindows, nextWindow, type Impact } from "@ict/calendar";
+import { DEFAULT_DASHBOARD_WATCHLIST, MAX_PER_MARKET, headline, mapLimit, summariseDeriv, summariseForex, validateDashboardWatchlist, type DashboardWatchlist, type DerivWatchItem, type EvaluatedResult, type ForexWatchItem } from "./dashboard";
 import { createAlertService, validateAlertSettings } from "./alerts/service";
 import { ALERT_KINDS, ALERT_LABELS } from "./alerts/detect";
 import { inAppChannel, type AlertChannel } from "./alerts/channels";
@@ -683,6 +684,150 @@ export function buildApp(deps: AppDeps) {
     return { symbol, market, family: e.family, excluded: e.excluded, asOf: e.m5.asOf, stale: e.r.stale, missing: e.r.missing, results: e.results };
   });
 
+  // ---------- unified dashboard (Stage H) ----------
+
+  const getDashboardWatchlist = async (actor: string): Promise<DashboardWatchlist> => {
+    const saved = (await deps.store.getSetting(actor, "dashboard").catch(() => null)) as Partial<DashboardWatchlist> | null;
+    return { forex: saved?.forex ?? DEFAULT_DASHBOARD_WATCHLIST.forex, deriv: saved?.deriv ?? DEFAULT_DASHBOARD_WATCHLIST.deriv };
+  };
+
+  app.get("/dashboard/watchlist", async (req) => ({ watchlist: await getDashboardWatchlist(req.user!.email), max: MAX_PER_MARKET }));
+
+  app.put<{ Body: unknown }>("/dashboard/watchlist", async (req, reply) => {
+    const actor = req.user!.email;
+    const v = validateDashboardWatchlist(req.body, await getDashboardWatchlist(actor));
+    if (!v.ok) return reply.code(400).send({ error: v.error });
+    const known = new Set((await deps.store.listInstruments()).map((i) => i.apiSymbol));
+    const unknown = [...v.value.forex, ...v.value.deriv].filter((s) => known.size && !known.has(s));
+    if (unknown.length) return reply.code(400).send({ error: `Not offered by the feed: ${unknown.join(", ")}.` });
+    await deps.store.saveSetting(actor, "dashboard", v.value);
+    dashboardCache.delete(actor);
+    return { watchlist: v.value, max: MAX_PER_MARKET };
+  });
+
+  const DASHBOARD_TTL_MS = 90_000;
+  const dashboardCache = new Map<string, { at: number; data: Record<string, unknown> }>();
+  const dashboardJobs = new Map<string, Promise<Record<string, unknown>>>();
+
+  async function buildDashboard(actor: string): Promise<Record<string, unknown>> {
+    const started = now();
+    const watch = await getDashboardWatchlist(actor);
+    const instruments = await deps.store.listInstruments().catch(() => []);
+    const instOf = (s: string) => instruments.find((i) => i.apiSymbol === s);
+    const hours = await tradingHours().catch(() => null);
+    const nowSec = Math.floor(now() / 1000);
+    const lastClose = (bars: Bar[] | undefined) => (bars?.length ? bars[bars.length - 1]!.close : null);
+
+    const evaluate = async (symbol: string, market: "forex" | "deriv") => {
+      try {
+        const e = await evaluateSetups(symbol, market, actor);
+        const base = {
+          symbol,
+          price: lastClose(e.r.bars["1M"]) ?? lastClose(e.r.bars["5M"]),
+          decimals: instOf(symbol)?.decimals ?? null,
+          stale: e.r.stale,
+          htfBias: e.r.mtf?.htfBias ?? null,
+          missing: e.r.missing.map((m) => m.timeframe),
+        };
+        if (!e.ok) return { ...base, ok: false, error: "5-minute data unavailable, so no model can be evaluated.", asOf: null, results: [], family: null };
+        return { ...base, ok: true, asOf: e.m5.asOf, results: e.results as unknown as EvaluatedResult[], family: e.family, bars1m: e.r.bars["1M"] };
+      } catch (err) {
+        return { symbol, ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    };
+
+    // Two at a time: every symbol loads all its timeframes.
+    const forex = (await mapLimit(watch.forex, 2, (s) => evaluate(s, "forex"))).map((x) => summariseForex(x));
+    const deriv = (await mapLimit(watch.deriv, 2, (s) => evaluate(s, "deriv"))).map((x) =>
+      summariseDeriv({ ...x, name: instOf(x.symbol)?.name ?? null, openNow: hours?.[x.symbol] ? isOpenAt(hours, x.symbol, nowSec) : null }),
+    );
+
+    // News applies to Forex only: windows for the watched pairs' currencies.
+    let news: Record<string, unknown> = { available: false };
+    try {
+      const [{ events }, rules] = await Promise.all([calendar.all(actor), calendar.getRules(actor)]);
+      const ccys = [...new Set(watch.forex.flatMap((s) => { const p = s.replace(/^frx/, ""); return [p.slice(0, 3), p.slice(3, 6)]; }))];
+      const soon = filterEvents(events, { from: nowSec - 3600, to: nowSec + 24 * 3600, currencies: ccys, minImpact: "high" });
+      const windows = newsWindows(filterEvents(events, { from: nowSec - 86400, to: nowSec + 7 * 86400, currencies: ccys, minImpact: "low" }), rules);
+      news = {
+        available: true,
+        currencies: ccys,
+        activeWindow: activeWindow(windows, nowSec) ?? null,
+        nextWindow: nextWindow(windows, nowSec) ?? null,
+        highImpactNext24h: soon.filter((e) => e.time >= nowSec - 3600).slice(0, 6).map((e) => ({ id: e.id, title: e.title, currency: e.currency, time: e.time, timeKnown: e.timeKnown })),
+      };
+    } catch (err) {
+      news = { available: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
+    const [riskStatus, validations, runs, unread, notes] = await Promise.all([
+      risk.status(actor).catch(() => null),
+      deps.store.listValidations(actor).catch(() => []),
+      deps.store.listBacktests(actor, 6).catch(() => []),
+      deps.store.unreadNotifications(actor).catch(() => 0),
+      deps.store.listNotifications(actor, 5).catch(() => []),
+    ]);
+
+    const catalogue = instruments.filter((i) => i.market === "deriv" && i.listed !== false);
+    const families: Record<string, number> = {};
+    for (const i of catalogue) families[i.family ?? "other"] = (families[i.family ?? "other"] ?? 0) + 1;
+
+    const ticks = deps.provider.tickHealth();
+    return {
+      generatedAt: new Date(now()).toISOString(),
+      buildMs: now() - started,
+      cacheSeconds: DASHBOARD_TTL_MS / 1000,
+      watchlist: watch,
+      headline: headline(forex, deriv),
+      forex: { items: forex, news },
+      deriv: {
+        items: deriv,
+        catalogue: { total: catalogue.length, suspended: catalogue.filter((i) => i.isSuspended).length, families },
+        validatedPairs: validations.filter((v) => v.verdict === "validated").map((v) => ({ symbol: v.apiSymbol, modelId: v.modelId, runId: v.runId })),
+        rules: [
+          "Recommended = confirmed setup AND the strategy validated on this index by its own backtest.",
+          "Results never carry over between indices. No sessions, no news, no spike timing.",
+        ],
+      },
+      risk: riskStatus
+        ? {
+            currency: riskStatus.profile.accountCurrency,
+            summary: riskStatus.summary,
+            open: { forex: riskStatus.open.filter((t) => t.market === "forex").length, deriv: riskStatus.open.filter((t) => t.market === "deriv").length },
+            maxTradesPerDay: (riskStatus.profile as { maxTradesPerDay?: number }).maxTradesPerDay ?? null,
+          }
+        : null,
+      backtests: runs.map((b) => {
+        const overall = (b.report as { overall?: { trades?: number; expectancyR?: number | null } } | null)?.overall;
+        return { id: b.id, symbol: b.apiSymbol, market: b.market, status: b.status, createdAt: b.createdAt, execution: (b.params as { execution?: string }).execution ?? "bars", trades: overall?.trades ?? null, expectancyR: overall?.expectancyR ?? null };
+      }),
+      alerts: { unread, latest: notes.map((n) => ({ id: n.id, title: n.title, kind: n.kind, symbol: n.symbol, createdAt: n.createdAt, read: n.readAt !== null })) },
+      system: {
+        feed: deps.provider.status(),
+        storage: deps.storeKind,
+        ticks: { subscriptions: ticks.length, staleOver60s: ticks.filter((t) => (t.ageSec ?? 0) > 60).length },
+      },
+      notice: "Analysis only. No order is ever placed, changed or closed by this system. Nothing here promises profit.",
+    };
+  }
+
+  app.get<{ Querystring: { refresh?: string } }>("/dashboard", async (req) => {
+    const actor = req.user!.email;
+    const hit = dashboardCache.get(actor);
+    if (hit && req.query.refresh !== "1" && now() - hit.at < DASHBOARD_TTL_MS) return { ...hit.data, cached: true };
+    let job = dashboardJobs.get(actor);
+    if (!job) {
+      job = buildDashboard(actor)
+        .then((data) => {
+          dashboardCache.set(actor, { at: now(), data });
+          return data;
+        })
+        .finally(() => dashboardJobs.delete(actor));
+      dashboardJobs.set(actor, job);
+    }
+    return { ...(await job), cached: false };
+  });
+
   // ---------- AI analyst ----------
 
   const aiLimiter = new LoginLimiter(20, 10 * 60 * 1000);
@@ -1290,6 +1435,23 @@ export function buildApp(deps: AppDeps) {
       await step("calendar", async () => {
         const c = await calendar.all(actor);
         return { events: c.events.length, sources: c.sources.map((x) => (x.state === "live" || x.state === "schedule" ? `${x.key}:${x.state}` : `${x.key}:${x.state} (${x.detail})`)) };
+      });
+      // Stage H: the unified dashboard as the admin sees it (also warms its cache).
+      await step("dashboard", async () => {
+        const d = await buildDashboard(actor);
+        dashboardCache.set(actor, { at: now(), data: d });
+        const f = d.forex as { items: ForexWatchItem[]; news: { available: boolean; activeWindow?: unknown; highImpactNext24h?: unknown[] } };
+        const z = d.deriv as { items: DerivWatchItem[]; catalogue: unknown; validatedPairs: unknown[] };
+        return {
+          buildMs: d.buildMs,
+          headline: d.headline,
+          forex: f.items.map((i) => `${i.symbol}: ${i.error ?? `${i.htfBias} bias, ${i.counts.confirmed} confirmed, ${i.counts.developing} developing${i.counts.blocked ? `, ${i.counts.blocked} blocked` : ""}`}`),
+          news: { available: f.news.available, inWindow: !!f.news.activeWindow, highImpactNext24h: f.news.highImpactNext24h?.length ?? 0 },
+          deriv: z.items.map((i) => `${i.symbol}: ${i.error ?? `${i.counts.recommended} recommended, ${i.counts.confirmed} confirmed, ${i.counts.monitoring} monitoring${i.spikes ? `, ${i.spikes.count} spikes in ${i.spikes.windowBars} bars` : ""}`}`),
+          catalogue: z.catalogue,
+          validatedPairs: z.validatedPairs.length,
+          risk: d.risk,
+        };
       });
     }
     out.memoryMb = Math.round(process.memoryUsage().rss / 1048576);

@@ -57,9 +57,9 @@ export function useDataMode(): DataModeState {
 }
 
 /** Pages whose content is still demo data in every mode (until their stage). */
-export const ALWAYS_DEMO_ROUTES = new Set(["/dashboard"]);
+export const ALWAYS_DEMO_ROUTES = new Set<string>([]);
 /** Pages that show real data when the mode is live. */
-export const LIVE_CAPABLE_ROUTES = new Set(["/live-market", "/chart-analysis", "/signals", "/ai-analyst", "/risk"]);
+export const LIVE_CAPABLE_ROUTES = new Set(["/dashboard", "/live-market", "/chart-analysis", "/signals", "/ai-analyst", "/risk"]);
 
 export function showsDemo(pathname: string, mode: DataMode): boolean {
   if (ALWAYS_DEMO_ROUTES.has(pathname)) return true;

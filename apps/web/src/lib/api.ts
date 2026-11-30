@@ -247,6 +247,69 @@ export class ApiError extends Error {
   }
 }
 
+// ---------- unified dashboard (Stage H) ----------
+
+export interface DashboardWatchlist {
+  forex: string[];
+  deriv: string[];
+}
+
+export interface ForexWatchItem {
+  symbol: string;
+  market: "forex";
+  price: number | null;
+  decimals: number | null;
+  asOf: number | null;
+  stale: boolean;
+  htfBias: string | null;
+  counts: { confirmed: number; developing: number; noTrade: number; blocked: number };
+  highlights: Array<{ modelId: string; modelName: string; status: string; direction: "BUY" | "SELL" | null; rr: number | null; blocked: boolean }>;
+  missing: string[];
+  error: string | null;
+}
+
+export interface DerivWatchItem {
+  symbol: string;
+  market: "deriv";
+  name: string | null;
+  family: string | null;
+  price: number | null;
+  decimals: number | null;
+  asOf: number | null;
+  stale: boolean;
+  openNow: boolean | null;
+  htfBias: string | null;
+  counts: { confirmed: number; monitoring: number; recommended: number; validatedStrategies: number };
+  strategies: Array<{ modelId: string; modelName: string; status: string; direction: "BUY" | "SELL" | null; role: string; validated: boolean; recommended: boolean; reason: string }>;
+  spikes: { lastAt: number | null; direction: "up" | "down" | null; count: number; windowBars: number; note: string } | null;
+  missing: string[];
+  error: string | null;
+}
+
+export interface DashboardResponse {
+  generatedAt: string;
+  buildMs: number;
+  cacheSeconds: number;
+  cached: boolean;
+  watchlist: DashboardWatchlist;
+  headline: { forex: string; deriv: string };
+  forex: {
+    items: ForexWatchItem[];
+    news: { available: boolean; error?: string; currencies?: string[]; activeWindow?: NewsWindow | null; nextWindow?: NewsWindow | null; highImpactNext24h?: Array<{ id: string; title: string; currency: string; time: number; timeKnown: boolean }> };
+  };
+  deriv: {
+    items: DerivWatchItem[];
+    catalogue: { total: number; suspended: number; families: Record<string, number> };
+    validatedPairs: Array<{ symbol: string; modelId: string; runId: string | null }>;
+    rules: string[];
+  };
+  risk: { currency: string; summary: RiskSummary; open: { forex: number; deriv: number }; maxTradesPerDay: number | null } | null;
+  backtests: Array<{ id: string; symbol: string; market: "forex" | "deriv"; status: string; createdAt: number; execution: string; trades: number | null; expectancyR: number | null }>;
+  alerts: { unread: number; latest: Array<{ id: string; title: string; kind: string; symbol: string | null; createdAt: number; read: boolean }> };
+  system: { feed: FeedStatus; storage: string; ticks: { subscriptions: number; staleOver60s: number } };
+  notice: string;
+}
+
 export interface Health {
   status: string;
   stage: number;
@@ -317,6 +380,9 @@ export const api = {
   saveJournal: (id: string, patch: Partial<JournalEntry>) => send<JournalTrade>("PATCH", `/journal/${id}`, patch),
   addScreenshot: (id: string, imageBase64: string, mediaType: string, caption = "") => post<{ id: string }>(`/journal/${id}/screenshots`, { imageBase64, mediaType, caption }),
   deleteScreenshot: (id: string) => send<{ ok: boolean }>("DELETE", `/journal/screenshots/${id}`, {}),
+  dashboard: (refresh = false) => get<DashboardResponse>(`/dashboard${refresh ? "?refresh=1" : ""}`),
+  dashboardWatchlist: () => get<{ watchlist: DashboardWatchlist; max: number }>("/dashboard/watchlist"),
+  saveDashboardWatchlist: (w: Partial<DashboardWatchlist>) => send<{ watchlist: DashboardWatchlist; max: number }>("PUT", "/dashboard/watchlist", w),
   notifications: (limit = 30) => get<{ items: NotificationRow[]; unread: number }>(`/notifications?limit=${limit}`),
   markRead: (ids: string[] | "all") => post<{ unread: number }>("/notifications/read", { ids }),
   alertSettings: () => get<AlertSettingsResponse>("/alerts/settings"),

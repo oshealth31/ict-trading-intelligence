@@ -9,6 +9,7 @@ import { NATIVE_GRANULARITY, type DiscoveredInstrument } from "@ict/market-data"
 import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
 import { api, openTickStream, type CandlesResponse } from "@/lib/api";
+import { initialSymbol, searchNow } from "@/lib/deep-link";
 import { demoChart, instrumentsFor } from "@/lib/demo-view";
 import { buildOverlays, type Layer, type Overlays } from "@/lib/overlays";
 import { SyntheticWorkspace } from "@/components/synthetic-workspace";
@@ -135,7 +136,7 @@ function LiveChart() {
       .then((r) => {
         if (!alive) return;
         setList(r.instruments);
-        setSymbol(r.instruments[0]?.apiSymbol ?? "");
+        setSymbol(initialSymbol(r.instruments, searchNow()));
       })
       .catch((e: Error) => alive && setError(e.message));
     if (!timeframesFor(market).includes(tf)) setTf("1H");

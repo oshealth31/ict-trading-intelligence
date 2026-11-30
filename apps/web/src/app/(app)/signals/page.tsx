@@ -7,6 +7,7 @@ import { MODELS, strategiesFor, toDerivStatus, type ModelResult } from "@ict/ict
 import type { DiscoveredInstrument } from "@ict/market-data";
 import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
+import { initialSymbol, searchNow } from "@/lib/deep-link";
 import { api } from "@/lib/api";
 import { demoChart, instrumentsFor } from "@/lib/demo-view";
 import { ModelCard } from "@/components/model-card";
@@ -59,7 +60,7 @@ function LiveSignals() {
     let alive = true;
     api
       .instruments(market)
-      .then((r) => alive && (setList(r.instruments), setSymbol(r.instruments[0]?.apiSymbol ?? "")))
+      .then((r) => alive && (setList(r.instruments), setSymbol(initialSymbol(r.instruments, searchNow()))))
       .catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;

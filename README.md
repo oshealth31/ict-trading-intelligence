@@ -28,8 +28,8 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | D | Synthetic engine settings (spike-driven tagging, median volatility, step size) and concept validation against history | Done |
 | E | Per-family strategy engine: 9 synthetic strategies, recommendation gate (validated per index), 2022 and Silver Bullet evaluated only | Done |
 | F | Contract-based risk for synthetics: multiplier sizing from live Deriv terms, sudden-move buffers, quote check, synthetic trade log | Done |
-| G | Synthetic backtests on real ticks as Deriv contracts, results by volatility regime | **Done (awaiting approval)** |
-| H | Unified dashboard integration | Planned |
+| G | Synthetic backtests on real ticks as Deriv contracts, results by volatility regime | Done |
+| H | Unified live dashboard: Forex and synthetics side by side, each by its own rules | **Done (awaiting approval)** |
 
 ## Demo data policy
 

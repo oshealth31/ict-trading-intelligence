@@ -210,3 +210,17 @@ The request field is `underlying_symbol` (`symbol` is rejected). Stop-loss limit
 
 - 1–5 days of ticks per run, loaded in 12-hour windows with a pause between requests.
 - Contract terms are today's terms, so past commission may have differed.
+
+## Stage H — Unified dashboard
+
+`GET /dashboard` summarises your watchlist in both markets. Each market keeps its own rules:
+
+- **Forex.** The ICT model statuses for each pair, its HTF bias, any setups blocked by your risk rules, and news windows for the pairs' currencies (active and next), plus high-impact releases in the next 24 hours. Sessions and kill zones are calculated in the browser.
+- **Synthetics.** Monitoring / Confirmed setup / No trade for each strategy that applies to the family. "Recommended", with a BUY or SELL word, appears only when the setup is confirmed **and** the strategy is validated on that index. Everything else is labelled study-only or evaluate-only. Boom/Crash and Jump show sudden moves already recorded on closed 1-minute bars, never a forecast. There are no sessions and no news.
+- **Shared.** Risk for today (P&L, loss room, open trades by market), recent backtests, latest alerts and feed health.
+
+**Watchlist.** `GET/PUT /dashboard/watchlist`, at most 6 per market (each symbol loads every timeframe). Symbols are checked against the feed's list, and each market accepts only its own kind.
+
+**Cost.** The summary is built 2 symbols at a time and cached for 90 seconds per user. `?refresh=1` rebuilds it. The start-up self-check builds it once, which also warms the cache.
+
+**Deep links.** `/signals?symbol=…` and `/chart-analysis?symbol=…` open that instrument.

@@ -15,6 +15,7 @@ import { inAppChannel, type AlertChannel } from "./alerts/channels";
 import { SizingError } from "@ict/risk";
 import { createBacktestService, MAX_BARS, MIN_BARS } from "./backtest-service";
 import { EMOTIONS, MISTAKES, journalStats, validateJournal } from "./journal";
+import { validateDrawings } from "./drawings";
 import { LoginLimiter, SESSION_COOKIE, SESSION_HOURS, checkCredentials, issueSession, readSession, type AuthConfig } from "./auth";
 import type { Store } from "./db";
 
@@ -579,6 +580,19 @@ export function buildApp(deps: AppDeps) {
     if (!r) return reply.code(404).send({ error: "Backtest not found." });
     const run = await backtests.settle(r);
     return { ...run, queuePosition: backtests.position(run.id) };
+  });
+
+  app.get<{ Params: { id: string } }>("/backtests/:id/bars", async (req, reply) => {
+    const r = await deps.store.getBacktestBars(req.user!.email, req.params.id);
+    if (!r) return reply.code(404).send({ error: "Backtest not found." });
+    return { bars: r.bars, decimals: r.decimals, provenance: "historical" };
+  });
+
+  app.put<{ Params: { id: string }; Body: { drawings?: unknown } }>("/backtests/:id/drawings", { bodyLimit: 256 * 1024 }, async (req, reply) => {
+    const v = validateDrawings(req.body?.drawings);
+    if (!v.ok) return reply.code(400).send({ error: v.error });
+    const ok = await deps.store.saveDrawings(req.user!.email, req.params.id, v.drawings);
+    return ok ? { drawings: v.drawings } : reply.code(404).send({ error: "Backtest not found." });
   });
 
   app.delete<{ Params: { id: string } }>("/backtests/:id", async (req, reply) => {

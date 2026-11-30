@@ -38,11 +38,12 @@ export function createBacktestService(deps: BacktestServiceDeps) {
   let working = false;
 
   /** Page backwards through provider history until `count` closed bars are collected or history ends. */
-  async function loadHistory(symbol: string, tf: ReplayTf, count: number): Promise<Bar[]> {
+  async function loadHistory(symbol: string, tf: ReplayTf, count: number, onDecimals?: (d: number) => void): Promise<Bar[]> {
     const byTime = new Map<number, Bar>();
     let end: number | undefined;
     while (byTime.size < count) {
       const s = await deps.provider.getCandles(symbol, tf, { count: Math.min(PAGE, count - byTime.size + 1), ...(end ? { end } : {}) });
+      onDecimals?.(s.decimals);
       const closed = s.candles.filter((c) => c.complete);
       const before = byTime.size;
       for (const c of closed) byTime.set(c.time, { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close });
@@ -65,7 +66,8 @@ export function createBacktestService(deps: BacktestServiceDeps) {
       D: 1900,
     };
     const bars = {} as Record<ReplayTf, Bar[]>;
-    for (const tf of REPLAY_TIMEFRAMES) bars[tf] = await loadHistory(run.apiSymbol, tf, counts[tf]);
+    let decimals = 5;
+    for (const tf of REPLAY_TIMEFRAMES) bars[tf] = await loadHistory(run.apiSymbol, tf, counts[tf], tf === "5M" ? (d) => (decimals = d) : undefined);
     if (bars["5M"].length < MIN_BARS / 2 + WARMUP) throw new Error(`Only ${bars["5M"].length} five-minute bars of history are available for this instrument.`);
 
     const from = bars["5M"][Math.min(WARMUP, bars["5M"].length - 1)]!.time + SECONDS["5M"];
@@ -96,6 +98,9 @@ export function createBacktestService(deps: BacktestServiceDeps) {
       periodTo: result.lastBarAt,
       report,
       trades: result.trades,
+      // Kept so the replay shows exactly the bars this run was tested on.
+      bars: bars["5M"].map((b) => [b.time, b.open, b.high, b.low, b.close]),
+      decimals,
       notes: [...result.notes, `Bars loaded: ${Object.entries(loaded).map(([k, v]) => `${k} ${v}`).join(", ")}.`, `Costs: ${p.costLabel} per trade.`],
       finishedAt: nowS(),
     });

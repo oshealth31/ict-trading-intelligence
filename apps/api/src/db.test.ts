@@ -122,6 +122,11 @@ describe.skipIf(!url)("Postgres store", () => {
     const got = await store.getBacktest("b@x", r.id);
     expect(got).toMatchObject({ status: "done", progress: 1, periodFrom: 1_800_000_000, report: { overall: { trades: 3 } }, trades: [{ id: "t" }], notes: ["n"] });
     expect((await store.listBacktests("b@x", 10))[0]!.trades).toBeNull();
+    await store.updateBacktest(r.id, { bars: [[1, 2, 3, 1, 2]], decimals: 4 });
+    expect(await store.getBacktestBars("b@x", r.id)).toEqual({ bars: [[1, 2, 3, 1, 2]], decimals: 4 });
+    expect(await store.getBacktestBars("other", r.id)).toBeNull();
+    expect(await store.saveDrawings("b@x", r.id, [{ id: "a" }])).toBe(true);
+    expect((await store.getBacktest("b@x", r.id))!.drawings).toEqual([{ id: "a" }]);
     await store.saveValidation({ actor: "b@x", apiSymbol: "R_75", modelId: "ote", verdict: "insufficient", detail: { trades: 3 }, runId: r.id, updatedAt: 1_800_100_100 });
     await store.saveValidation({ actor: "b@x", apiSymbol: "R_75", modelId: "ote", verdict: "negative", detail: { trades: 40 }, runId: r.id, updatedAt: 1_800_100_200 });
     expect((await store.listValidations("b@x", "R_75")).map((v) => v.verdict)).toEqual(["negative"]);

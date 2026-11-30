@@ -99,6 +99,17 @@ describe("Stage 9 API", () => {
     const unicorn = setups.json().results.find((r: { modelId: string }) => r.modelId === "unicorn");
     expect(unicorn).toMatchObject({ statisticallyValidated: false, validation: null });
 
+    // Replay data: the exact bars the run used, and drawings saved per run.
+    const bars = await app.inject({ method: "GET", url: `/backtests/${id}/bars`, headers: { cookie } });
+    expect(bars.json().bars.length).toBeGreaterThanOrEqual(600);
+    expect(bars.json().bars[0]).toHaveLength(5);
+    expect(bars.json().decimals).toBe(2);
+    const badDraw = await app.inject({ method: "PUT", url: `/backtests/${id}/drawings`, headers: { cookie }, payload: { drawings: [{ id: "a", type: "trend", color: "#4d8dff", t1: 1, p1: 2 }] } });
+    expect(badDraw.statusCode).toBe(400);
+    const draw = await app.inject({ method: "PUT", url: `/backtests/${id}/drawings`, headers: { cookie }, payload: { drawings: [{ id: "a", type: "hline", color: "#4d8dff", t1: 1, p1: 100.5 }, { id: "b", type: "note", color: "#d6aa4b", t1: 1, p1: 100, text: " Sweep here " }] } });
+    expect(draw.json().drawings[1]).toEqual({ id: "b", type: "note", color: "#d6aa4b", t1: 1, p1: 100, text: "Sweep here" });
+    expect((await app.inject({ method: "GET", url: `/backtests/${id}`, headers: { cookie } })).json().drawings).toHaveLength(2);
+
     expect((await app.inject({ method: "DELETE", url: `/backtests/${id}`, headers: { cookie } })).json()).toEqual({ ok: true });
     expect((await app.inject({ method: "GET", url: "/validations?symbol=R_75", headers: { cookie } })).json().validations).toHaveLength(0);
   });

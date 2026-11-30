@@ -11,6 +11,7 @@ import { useDataMode } from "@/lib/data-mode";
 import { api, type BacktestRun } from "@/lib/api";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { BreakdownTable, EquityCurve, StatTiles, VerdictBadge, pct, r } from "@/components/stats-ui";
+import { BacktestReplay } from "@/components/backtest-replay";
 
 const SIZES = [
   { bars: 1000, label: "1,000 bars (~3.5 days)" },
@@ -210,6 +211,8 @@ export default function BacktestingPage() {
                   {rep.avgBarsHeld !== null && <span>Average hold: <span className="num text-ink">{rep.avgBarsHeld}</span> bars</span>}
                 </div>
               </Card>
+
+              <BacktestReplay key={selected.id} run={selected} zone={zone} />
 
               <Card title="By model" padded={false}>
                 <div className="overflow-x-auto">

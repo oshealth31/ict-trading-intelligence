@@ -47,6 +47,18 @@ Otherwise it is *too few trades*, *no edge* or *inconclusive*. The verdict is st
 
 Backtests run in the API process, one at a time, and hand control back to the server every 10 bars so it stays responsive. Typical speed: 1–3 ms per bar (about 10–30 s for 10,000 bars). A run interrupted by a restart is marked failed.
 
+### Replay and drawing tools
+
+Each finished run can be replayed on the Backtesting page:
+
+- **Player:** play/pause, 1–50 bars per second, one bar forward or back, jump to the next trade, back to start, and a position slider.
+- **Views:** 5M, 15M or 1H (higher timeframes are built from the same 5-minute bars).
+- **Trades as they happen:** an arrow when a model confirmed a setup, entry/stop/TP1 lines while it is pending or open, and a circle with the result (in R, or missed/expired) at the exit. The running total counts only trades closed by the current bar.
+- **Drawing tools:** horizontal line, trend line, zone (rectangle) and note, in six colours, with undo, delete and clear. Drawings are saved with the run and stay in place when you change timeframe.
+- **Shortcuts:** space play/pause, ← → one bar, Esc stops drawing.
+
+The replay uses the exact bars stored with the run (runs made before this feature need to be run again). It replays what the backtest already decided; it does not re-run the models.
+
 ## Trading journal
 
 Built on the trade log from Stage 7. For each trade you can record:

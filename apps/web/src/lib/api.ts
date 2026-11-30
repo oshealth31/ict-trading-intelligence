@@ -23,6 +23,7 @@ export interface BacktestRun {
   report: BacktestReport | null;
   trades: SimTrade[] | null;
   notes: string[];
+  drawings: unknown[];
   createdAt: number;
   finishedAt: number | null;
   queuePosition?: number;
@@ -211,6 +212,8 @@ export const api = {
   startBacktest: (b: { symbol: string; models: string[]; bars: number; costPips?: number; costPoints?: number }) => post<BacktestRun>("/backtests", b),
   backtests: () => get<{ runs: BacktestRun[] }>("/backtests"),
   backtest: (id: string) => get<BacktestRun>(`/backtests/${id}`),
+  backtestBars: (id: string) => get<{ bars: number[][]; decimals: number | null }>(`/backtests/${id}/bars`),
+  saveDrawings: (id: string, drawings: unknown[]) => send<{ drawings: unknown[] }>("PUT", `/backtests/${id}/drawings`, { drawings }),
   deleteBacktest: (id: string) => send<{ ok: boolean }>("DELETE", `/backtests/${id}`, {}),
   journal: (from: number, to: number) => get<JournalResponse>(`/journal?from=${from}&to=${to}`),
   saveJournal: (id: string, patch: Partial<JournalEntry>) => send<JournalTrade>("PATCH", `/journal/${id}`, patch),

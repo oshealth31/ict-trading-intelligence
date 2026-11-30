@@ -24,6 +24,7 @@ export function createMemoryStore(): Store {
   const shots: Array<ScreenshotMeta & { actor: string; data: Buffer }> = [];
   let shotId = 0;
   const runs: BacktestRun[] = [];
+  const runBars = new Map<string, { bars: number[][]; decimals: number | null }>();
   let runId = 0;
   const validations = new Map<string, ModelValidation>();
   const emptyJournal = (notes: string): JournalEntry => ({ planFollowed: null, emotionBefore: null, emotionAfter: null, mistakes: [], lessons: "", rating: null, tags: [], notes });
@@ -173,13 +174,25 @@ export function createMemoryStore(): Store {
       return true;
     },
     async createBacktest(b) {
-      const r: BacktestRun = { id: String(++runId), actor: b.actor, apiSymbol: b.apiSymbol, market: b.market, params: structuredClone(b.params), status: "queued", progress: 0, error: null, periodFrom: null, periodTo: null, report: null, trades: null, notes: [], createdAt: Math.floor(Date.now() / 1000), finishedAt: null };
+      const r: BacktestRun = { id: String(++runId), actor: b.actor, apiSymbol: b.apiSymbol, market: b.market, params: structuredClone(b.params), status: "queued", progress: 0, error: null, periodFrom: null, periodTo: null, report: null, trades: null, notes: [], drawings: [], createdAt: Math.floor(Date.now() / 1000), finishedAt: null };
       runs.push(r);
       return structuredClone(r);
     },
     async updateBacktest(id, patch) {
+      const { bars, decimals, ...rest } = patch;
+      if (bars !== undefined || decimals !== undefined) runBars.set(id, { bars: bars ?? runBars.get(id)?.bars ?? [], decimals: decimals ?? runBars.get(id)?.decimals ?? null });
       const r = runs.find((x) => x.id === id);
-      if (r) Object.assign(r, structuredClone(Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined))));
+      if (r) Object.assign(r, structuredClone(Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined))));
+    },
+    async getBacktestBars(actor, id) {
+      if (!runs.some((x) => x.actor === actor && x.id === id)) return null;
+      return runBars.get(id) ?? { bars: [], decimals: null };
+    },
+    async saveDrawings(actor, id, drawings) {
+      const r = runs.find((x) => x.actor === actor && x.id === id);
+      if (!r) return false;
+      r.drawings = structuredClone(drawings);
+      return true;
     },
     async getBacktest(actor, id) {
       const r = runs.find((x) => x.actor === actor && x.id === id);

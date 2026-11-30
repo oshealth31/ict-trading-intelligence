@@ -40,7 +40,10 @@ export interface Store {
   getScreenshot(actor: string, id: string): Promise<{ mediaType: string; data: Buffer } | null>;
   deleteScreenshot(actor: string, id: string): Promise<boolean>;
   createBacktest(r: { actor: string; apiSymbol: string; market: "forex" | "deriv"; params: Record<string, unknown> }): Promise<BacktestRun>;
-  updateBacktest(id: string, patch: Partial<Pick<BacktestRun, "status" | "progress" | "error" | "periodFrom" | "periodTo" | "report" | "trades" | "notes" | "finishedAt">>): Promise<void>;
+  updateBacktest(id: string, patch: Partial<Pick<BacktestRun, "status" | "progress" | "error" | "periodFrom" | "periodTo" | "report" | "trades" | "notes" | "finishedAt"> & { bars: number[][]; decimals: number }>): Promise<void>;
+  /** The 5-minute bars a run used, as [time, open, high, low, close]. */
+  getBacktestBars(actor: string, id: string): Promise<{ bars: number[][]; decimals: number | null } | null>;
+  saveDrawings(actor: string, id: string, drawings: unknown[]): Promise<boolean>;
   getBacktest(actor: string, id: string): Promise<BacktestRun | null>;
   /** Newest first, without trade lists. */
   listBacktests(actor: string, limit: number): Promise<BacktestRun[]>;
@@ -91,6 +94,7 @@ export interface BacktestRun {
   report: unknown | null;
   trades: unknown[] | null;
   notes: string[];
+  drawings: unknown[];
   createdAt: number;
   finishedAt: number | null;
 }
@@ -141,6 +145,7 @@ function rowToRun(r: Record<string, unknown>): BacktestRun {
     report: r.report ?? null,
     trades: (r.trades as unknown[] | null) ?? null,
     notes: (r.notes as string[]) ?? [],
+    drawings: (r.drawings as unknown[]) ?? [],
     createdAt: epoch(r.created_at)!,
     finishedAt: epoch(r.finished_at),
   };
@@ -553,6 +558,8 @@ export function createPgStore(connectionString: string): Store {
         trades: ["trades", (v) => JSON.stringify(v)],
         notes: ["notes", (v) => JSON.stringify(v)],
         finishedAt: ["finished_at", (v) => (v === null ? null : new Date((v as number) * 1000))],
+        bars: ["bars", (v) => JSON.stringify(v)],
+        decimals: ["decimals", (v) => v],
       };
       const keys = Object.keys(patch).filter((k) => map[k] && (patch as Record<string, unknown>)[k] !== undefined);
       if (!keys.length) return;
@@ -561,12 +568,23 @@ export function createPgStore(connectionString: string): Store {
     },
 
     async getBacktest(actor, id) {
-      const r = await pool.query("SELECT * FROM backtest_runs WHERE actor = $1 AND id = $2", [actor, id]);
+      const r = await pool.query("SELECT id, actor, api_symbol, market, params, status, progress, error, period_from, period_to, report, trades, notes, drawings, created_at, finished_at FROM backtest_runs WHERE actor = $1 AND id = $2", [actor, id]);
       return r.rows[0] ? rowToRun(r.rows[0]) : null;
     },
 
+    async getBacktestBars(actor, id) {
+      const r = await pool.query("SELECT bars, decimals FROM backtest_runs WHERE actor = $1 AND id = $2", [actor, id]);
+      if (!r.rows[0]) return null;
+      return { bars: (r.rows[0].bars as number[][] | null) ?? [], decimals: r.rows[0].decimals === null ? null : Number(r.rows[0].decimals) };
+    },
+
+    async saveDrawings(actor, id, drawings) {
+      const r = await pool.query("UPDATE backtest_runs SET drawings = $3 WHERE actor = $1 AND id = $2", [actor, id, JSON.stringify(drawings)]);
+      return (r.rowCount ?? 0) > 0;
+    },
+
     async listBacktests(actor, limit) {
-      const r = await pool.query("SELECT id, actor, api_symbol, market, params, status, progress, error, period_from, period_to, report, notes, created_at, finished_at FROM backtest_runs WHERE actor = $1 ORDER BY created_at DESC, id DESC LIMIT $2", [actor, limit]);
+      const r = await pool.query("SELECT id, actor, api_symbol, market, params, status, progress, error, period_from, period_to, report, notes, drawings, created_at, finished_at FROM backtest_runs WHERE actor = $1 ORDER BY created_at DESC, id DESC LIMIT $2", [actor, limit]);
       return r.rows.map((row) => ({ ...rowToRun(row), trades: null }));
     },
 

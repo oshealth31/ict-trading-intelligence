@@ -275,6 +275,16 @@ export class DerivClient implements MarketDataProvider {
 
   // ---------- market data ----------
 
+  /**
+   * Read-only research calls. Only these names are accepted, so this can
+   * never be used to send an order or touch an account.
+   */
+  async research(call: "contracts_for" | "trading_times", arg: string): Promise<Record<string, unknown>> {
+    if (call !== "contracts_for" && call !== "trading_times") throw new Error("Not a read-only research call");
+    const msg = (await this.request({ [call]: arg })) as unknown as Record<string, unknown>;
+    return msg;
+  }
+
   /** Raw active_symbols items, for diagnostics and research (no trading data). */
   async rawActiveSymbols(mode: "brief" | "full" = "brief"): Promise<Array<Record<string, unknown>>> {
     const msg = await this.request({ active_symbols: mode });

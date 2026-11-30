@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatPrice } from "@ict/core";
+import { familyProfile, formatPrice } from "@ict/core";
 import type { DiscoveredInstrument, Tick } from "@ict/market-data";
 import { useMarket } from "@/lib/market-context";
 import { useDataMode } from "@/lib/data-mode";
-import { api, openTickStream } from "@/lib/api";
+import { api, openTickStream, type SyntheticCatalogue } from "@/lib/api";
 import { instrumentsFor } from "@/lib/demo-view";
 import { Badge, BiasPill, Card, Change, PageHeader, ProvenanceTag, Table, Td } from "@/components/ui";
 
@@ -82,7 +82,7 @@ function LiveTable() {
                   {t ? formatPrice(t.tick.quote, i.decimals) : "—"}
                 </Td>
                 <Td>{chg !== null ? <Change pct={chg} /> : <span className="text-faint">—</span>}</Td>
-                <Td className="text-muted">{i.forexSymbol ?? i.family}</Td>
+                <Td className="text-muted">{i.forexSymbol ?? (i.family ? familyProfile(i.family).label : "—")}</Td>
                 <Td>{i.isSuspended ? <Badge tone="bear">Suspended</Badge> : i.isOpen ? <Badge tone="bull">Open</Badge> : <Badge>Closed</Badge>}</Td>
                 <Td className="num text-xs text-muted">{t ? new Date(t.tick.epoch * 1000).toLocaleTimeString("en-GB", { timeZone: "Africa/Gaborone" }) : streamed ? "waiting" : "filter to stream"}</Td>
                 <Td>{t ? <ProvenanceTag p={fresh ? "live" : "stale"} /> : feed?.state === "connected" ? <Badge>No tick yet</Badge> : <ProvenanceTag p="unavailable" />}</Td>
@@ -95,6 +95,67 @@ function LiveTable() {
         </p>
       </Card>
     </>
+  );
+}
+
+const GAB = { timeZone: "Africa/Gaborone", dateStyle: "medium", timeStyle: "short" } as const;
+
+function changeLine(c: NonNullable<SyntheticCatalogue["lastChange"]>["changes"]): string {
+  const parts = [
+    c.added.length && `added ${c.added.join(", ")}`,
+    c.removed.length && `no longer listed ${c.removed.join(", ")}`,
+    c.suspended.length && `suspended ${c.suspended.join(", ")}`,
+    c.resumed.length && `resumed ${c.resumed.join(", ")}`,
+  ].filter(Boolean);
+  return parts.join("; ");
+}
+
+/** What the Deriv feed offers right now, grouped by family. */
+function SyntheticCatalogueCard() {
+  const [cat, setCat] = useState<SyntheticCatalogue | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    api.catalogue().then(setCat).catch((e: Error) => setError(e.message));
+  }, []);
+  if (error) return <Card className="mb-4"><p className="text-[13px] text-bear">Catalogue unavailable: {error}</p></Card>;
+  if (!cat) return null;
+  return (
+    <Card className="mb-4" title={`Synthetic catalogue · ${cat.total} indices in ${cat.families.length} families`} action={<ProvenanceTag p="live" />}>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {cat.families.map((f) => (
+          <button key={f.family} onClick={() => setOpen(open === f.family ? null : f.family)} className={`rounded-lg border px-3 py-2 text-left ${open === f.family ? "border-gold/50 bg-gold-soft" : "border-line bg-navy-950"}`}>
+            <div className="text-[13px] font-medium">{f.label}</div>
+            <div className="text-[11px] text-muted">
+              {f.count} listed · {f.open} open{f.suspended ? ` · ${f.suspended} suspended` : ""}
+            </div>
+          </button>
+        ))}
+      </div>
+      {open && (() => {
+        const f = cat.families.find((x) => x.family === open)!;
+        return (
+          <div className="mt-3 rounded-lg border border-line p-3">
+            <ul className="grid grid-cols-1 gap-1 text-[12px] sm:grid-cols-2">
+              {f.instruments.map((i) => (
+                <li key={i.apiSymbol} className="flex justify-between gap-2">
+                  <span>{i.name}</span>
+                  <span className="num text-faint">{i.apiSymbol} · {i.decimals} dp{i.isSuspended ? " · suspended" : !i.isOpen ? " · closed" : ""}</span>
+                </li>
+              ))}
+            </ul>
+            {f.cautions.map((c) => <p key={c} className="mt-2 text-[11px] text-gold">{c}</p>)}
+          </div>
+        );
+      })()}
+      <div className="mt-3 space-y-1 text-[11px] text-faint">
+        {cat.unclassified.length > 0 && <p className="text-gold">New, not yet profiled: {cat.unclassified.map((i) => i.name).join(", ")}. Shown, but analysed without family-specific rules.</p>}
+        {cat.unlisted.length > 0 && <p>No longer offered (history kept): {cat.unlisted.map((i) => i.name).join(", ")}.</p>}
+        {cat.lastChange && <p>Last change {new Date(cat.lastChange.at).toLocaleString("en-GB", GAB)}: {changeLine(cat.lastChange.changes)}.</p>}
+        {cat.notOffered.length > 0 && <p>Not offered on this feed today: {cat.notOffered.join(", ")}.</p>}
+        <p>Source: {cat.source}{cat.refreshedAt ? `, checked ${new Date(cat.refreshedAt).toLocaleString("en-GB", GAB)}` : ""}. The list refreshes every 6 hours; nothing is assumed beyond what the feed returns.</p>
+      </div>
+    </Card>
   );
 }
 
@@ -119,6 +180,16 @@ function DemoTable() {
   );
 }
 
+function LiveMarket() {
+  const { market } = useMarket();
+  return (
+    <>
+      {market === "deriv" && <SyntheticCatalogueCard />}
+      <LiveTable />
+    </>
+  );
+}
+
 export default function LiveMarketPage() {
   const { mode, reason, feed } = useDataMode();
   return (
@@ -128,7 +199,7 @@ export default function LiveMarketPage() {
         subtitle={mode === "live" ? (feed?.state === "connected" ? "Real prices from the Deriv public market-data feed." : `Signed in, but the Deriv feed is ${feed?.state ?? "not connected"}. No prices are shown until it connects.`) : `Showing demo data: ${reason ?? "checking connection"}.`}
         actions={mode === "live" && feed ? <Badge tone={feed.state === "connected" ? "bull" : "bear"}>Deriv feed {feed.state}</Badge> : <ProvenanceTag p="demo" />}
       />
-      {mode === "live" ? <LiveTable /> : mode === "demo" ? <DemoTable /> : <Card><p className="text-[13px] text-muted">Checking connection…</p></Card>}
+      {mode === "live" ? <LiveMarket /> : mode === "demo" ? <DemoTable /> : <Card><p className="text-[13px] text-muted">Checking connection…</p></Card>}
     </>
   );
 }

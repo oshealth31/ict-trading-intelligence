@@ -77,6 +77,9 @@ export type DerivFamily =
   | "skew-step"
   | "trek"
   | "hybrid"
+  | "daily-trend"
+  | "forex-basket"
+  | "commodity-basket"
   | "other";
 
 export interface DerivFamilyProfile {
@@ -131,6 +134,24 @@ export const DERIV_FAMILY_PROFILES: readonly DerivFamilyProfile[] = [
   { family: "skew-step", label: "Skew Step Indices", focus: ["Profile defined in Stage D"], cautions: [] },
   { family: "trek", label: "Trek Indices", focus: ["Profile defined in Stage D"], cautions: [] },
   { family: "hybrid", label: "Hybrid Indices", focus: ["Profile defined in Stage D"], cautions: [] },
+  {
+    family: "daily-trend",
+    label: "Bull and Bear Market Indices",
+    focus: ["Directional drift", "Swing structure", "Pullbacks against the drift", "FVGs and structural levels"],
+    cautions: ["The drift direction is part of the index design; it does not guarantee any single move."],
+  },
+  {
+    family: "forex-basket",
+    label: "Forex Basket Indices",
+    focus: ["Market structure", "Swing liquidity (chart levels only)", "FVGs", "Multi-timeframe alignment"],
+    cautions: ["Open hours come from the Deriv feed; analysis is paused while the basket is closed."],
+  },
+  {
+    family: "commodity-basket",
+    label: "Commodity Basket Indices",
+    focus: ["Market structure", "Swing liquidity (chart levels only)", "FVGs", "Multi-timeframe alignment"],
+    cautions: ["Open hours come from the Deriv feed; analysis is paused while the basket is closed."],
+  },
   { family: "other", label: "Other synthetics", focus: ["Profile defined when discovered"], cautions: [] },
 ];
 

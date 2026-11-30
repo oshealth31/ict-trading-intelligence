@@ -324,10 +324,12 @@ export function createPgStore(connectionString: string): Store {
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
              ON CONFLICT (api_symbol) DO UPDATE SET name = EXCLUDED.name, market = EXCLUDED.market, forex_symbol = EXCLUDED.forex_symbol,
                family = EXCLUDED.family, decimals = EXCLUDED.decimals, is_open = EXCLUDED.is_open, is_suspended = EXCLUDED.is_suspended,
-               raw_market = EXCLUDED.raw_market, raw_submarket = EXCLUDED.raw_submarket, discovered_at = now()`,
+               raw_market = EXCLUDED.raw_market, raw_submarket = EXCLUDED.raw_submarket, discovered_at = now(), listed = true`,
             [i.apiSymbol, i.name, i.market, i.forexSymbol, i.family, i.decimals, i.isOpen, i.isSuspended, i.rawMarket, i.rawSubmarket],
           );
         }
+        // A discovery run is the full list: anything absent is no longer offered.
+        await client.query("UPDATE instruments SET listed = false WHERE listed AND NOT (api_symbol = ANY($1::text[]))", [list.map((i) => i.apiSymbol)]);
         await client.query("COMMIT");
       } catch (e) {
         await client.query("ROLLBACK");
@@ -353,6 +355,8 @@ export function createPgStore(connectionString: string): Store {
         isSuspended: x.is_suspended,
         rawMarket: x.raw_market,
         rawSubmarket: x.raw_submarket,
+        listed: x.listed,
+        firstSeenAt: x.first_seen_at instanceof Date ? x.first_seen_at.toISOString() : String(x.first_seen_at),
       }));
     },
 

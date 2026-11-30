@@ -40,7 +40,11 @@ export function createMemoryStore(): Store {
       return [];
     },
     async upsertInstruments(list) {
-      for (const i of list) instruments.set(i.apiSymbol, i);
+      if (!list.length) return;
+      const nowIso = new Date().toISOString();
+      const keep = new Set(list.map((i) => i.apiSymbol));
+      for (const [k, v] of instruments) if (!keep.has(k)) instruments.set(k, { ...v, listed: false });
+      for (const i of list) instruments.set(i.apiSymbol, { ...i, listed: true, firstSeenAt: instruments.get(i.apiSymbol)?.firstSeenAt ?? nowIso });
     },
     async listInstruments(market) {
       return [...instruments.values()].filter((i) => !market || i.market === market).sort((a, b) => a.market.localeCompare(b.market) || a.name.localeCompare(b.name));

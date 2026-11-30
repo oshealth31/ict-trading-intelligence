@@ -12,6 +12,7 @@ export interface RawActiveSymbol {
   submarket?: string;
   subgroup?: string;
   pip_size?: number;
+  trade_count?: number;
   pip?: number;
   exchange_is_open?: number;
   is_trading_suspended?: number;
@@ -53,6 +54,32 @@ export function familyFromName(name: string): DerivFamily {
   return "other";
 }
 
+/**
+ * Submarket codes seen in the live active_symbols response on 2026-11-30.
+ * The code decides the family when it is known; the display name breaks
+ * ties inside a submarket (1s volatility, multi/skew step) and is the
+ * fallback for codes Deriv adds later.
+ */
+export const SUBMARKET_FAMILIES: Readonly<Record<string, DerivFamily>> = {
+  random_index: "volatility",
+  crash_index: "boom-crash",
+  jump_index: "jump",
+  range_index: "range-break",
+  step_index: "step",
+  random_daily: "daily-trend",
+  forex_basket: "forex-basket",
+  commodity_basket: "commodity-basket",
+};
+
+export function familyOf(submarket: string | undefined, name: string, apiSymbol = ""): DerivFamily {
+  const byName = familyFromName(name);
+  const byCode = submarket ? SUBMARKET_FAMILIES[submarket] : undefined;
+  if (!byCode) return byName;
+  if (byCode === "volatility") return byName === "volatility-1s" || /^1HZ/.test(apiSymbol) ? "volatility-1s" : "volatility";
+  if (byCode === "step" && (byName === "multi-step" || byName === "skew-step")) return byName;
+  return byCode;
+}
+
 /** Converts a provider pip value to display decimals. */
 export function decimalsFromPip(pip: number | undefined): number {
   if (pip === undefined || !Number.isFinite(pip) || pip <= 0) return 5;
@@ -87,8 +114,30 @@ export function classifyActiveSymbols(raw: RawActiveSymbol[]): DiscoveredInstrum
       continue;
     }
     if (rawMarket.includes("synthetic") || rawMarket === "derived") {
-      out.push({ ...base, market: "deriv", forexSymbol: null, family: familyFromName(name) });
+      out.push({ ...base, market: "deriv", forexSymbol: null, family: familyOf(r.submarket, name, apiSymbol) });
     }
   }
   return out.sort((a, b) => a.market.localeCompare(b.market) || a.name.localeCompare(b.name, "en", { numeric: true }));
+}
+
+export interface CatalogueChanges {
+  added: string[];
+  removed: string[];
+  suspended: string[];
+  resumed: string[];
+}
+
+/** Differences between two discovery runs, by API symbol. */
+export function diffCatalogue(before: DiscoveredInstrument[], after: DiscoveredInstrument[]): CatalogueChanges {
+  const prev = new Map(before.filter((i) => i.listed !== false).map((i) => [i.apiSymbol, i]));
+  const next = new Map(after.map((i) => [i.apiSymbol, i]));
+  const out: CatalogueChanges = { added: [], removed: [], suspended: [], resumed: [] };
+  for (const [s, i] of next) {
+    const p = prev.get(s);
+    if (!p) out.added.push(s);
+    else if (!p.isSuspended && i.isSuspended) out.suspended.push(s);
+    else if (p.isSuspended && !i.isSuspended) out.resumed.push(s);
+  }
+  for (const s of prev.keys()) if (!next.has(s)) out.removed.push(s);
+  return out;
 }

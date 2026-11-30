@@ -1,0 +1,545 @@
+{
+ "_note": "Synthetic list returned by the public Deriv active_symbols call on 2026-11-30 (fields as returned; trade_count dropped). Plus one Forex and one non-synthetic item to test filtering.",
+ "active_symbols": [
+  {
+   "underlying_symbol": "1HZ100V",
+   "underlying_symbol_name": "Volatility 100 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ10V",
+   "underlying_symbol_name": "Volatility 10 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ15V",
+   "underlying_symbol_name": "Volatility 15 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ25V",
+   "underlying_symbol_name": "Volatility 25 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ30V",
+   "underlying_symbol_name": "Volatility 30 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ50V",
+   "underlying_symbol_name": "Volatility 50 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ75V",
+   "underlying_symbol_name": "Volatility 75 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "1HZ90V",
+   "underlying_symbol_name": "Volatility 90 (1s) Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM100",
+   "underlying_symbol_name": "Boom 100 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM1000",
+   "underlying_symbol_name": "Boom 1000 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM150N",
+   "underlying_symbol_name": "Boom 150 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 1e-05,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM200",
+   "underlying_symbol_name": "Boom 200 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM300N",
+   "underlying_symbol_name": "Boom 300 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM50",
+   "underlying_symbol_name": "Boom 50 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM500",
+   "underlying_symbol_name": "Boom 500 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM600",
+   "underlying_symbol_name": "Boom 600 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM900",
+   "underlying_symbol_name": "Boom 900 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "BOOM99",
+   "underlying_symbol_name": "Boom 99 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH100",
+   "underlying_symbol_name": "Crash 100 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH1000",
+   "underlying_symbol_name": "Crash 1000 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH150N",
+   "underlying_symbol_name": "Crash 150 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 1e-05,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH200",
+   "underlying_symbol_name": "Crash 200 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH300N",
+   "underlying_symbol_name": "Crash 300 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH50",
+   "underlying_symbol_name": "Crash 50 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH500",
+   "underlying_symbol_name": "Crash 500 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH600",
+   "underlying_symbol_name": "Crash 600 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH900",
+   "underlying_symbol_name": "Crash 900 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "CRASH99",
+   "underlying_symbol_name": "Crash 99 Index",
+   "market": "synthetic_index",
+   "submarket": "crash_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "JD10",
+   "underlying_symbol_name": "Jump 10 Index",
+   "market": "synthetic_index",
+   "submarket": "jump_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "JD100",
+   "underlying_symbol_name": "Jump 100 Index",
+   "market": "synthetic_index",
+   "submarket": "jump_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "JD25",
+   "underlying_symbol_name": "Jump 25 Index",
+   "market": "synthetic_index",
+   "submarket": "jump_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "JD50",
+   "underlying_symbol_name": "Jump 50 Index",
+   "market": "synthetic_index",
+   "submarket": "jump_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "JD75",
+   "underlying_symbol_name": "Jump 75 Index",
+   "market": "synthetic_index",
+   "submarket": "jump_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "RB100",
+   "underlying_symbol_name": "Range Break 100 Index",
+   "market": "synthetic_index",
+   "submarket": "range_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "RB200",
+   "underlying_symbol_name": "Range Break 200 Index",
+   "market": "synthetic_index",
+   "submarket": "range_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "RDBEAR",
+   "underlying_symbol_name": "Bear Market Index",
+   "market": "synthetic_index",
+   "submarket": "random_daily",
+   "subgroup": "synthetics",
+   "pip_size": 0.0001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "RDBULL",
+   "underlying_symbol_name": "Bull Market Index",
+   "market": "synthetic_index",
+   "submarket": "random_daily",
+   "subgroup": "synthetics",
+   "pip_size": 0.0001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "R_10",
+   "underlying_symbol_name": "Volatility 10 Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "R_100",
+   "underlying_symbol_name": "Volatility 100 Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "R_25",
+   "underlying_symbol_name": "Volatility 25 Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "R_50",
+   "underlying_symbol_name": "Volatility 50 Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.0001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "R_75",
+   "underlying_symbol_name": "Volatility 75 Index",
+   "market": "synthetic_index",
+   "submarket": "random_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.0001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "WLDAUD",
+   "underlying_symbol_name": "AUD Basket",
+   "market": "synthetic_index",
+   "submarket": "forex_basket",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "WLDEUR",
+   "underlying_symbol_name": "EUR Basket",
+   "market": "synthetic_index",
+   "submarket": "forex_basket",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "WLDGBP",
+   "underlying_symbol_name": "GBP Basket",
+   "market": "synthetic_index",
+   "submarket": "forex_basket",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "WLDUSD",
+   "underlying_symbol_name": "USD Basket",
+   "market": "synthetic_index",
+   "submarket": "forex_basket",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "WLDXAU",
+   "underlying_symbol_name": "Gold Basket",
+   "market": "synthetic_index",
+   "submarket": "commodity_basket",
+   "subgroup": "synthetics",
+   "pip_size": 0.001,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "stpRNG",
+   "underlying_symbol_name": "Step Index 100",
+   "market": "synthetic_index",
+   "submarket": "step_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "stpRNG2",
+   "underlying_symbol_name": "Step Index 200",
+   "market": "synthetic_index",
+   "submarket": "step_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "stpRNG3",
+   "underlying_symbol_name": "Step Index 300",
+   "market": "synthetic_index",
+   "submarket": "step_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "stpRNG4",
+   "underlying_symbol_name": "Step Index 400",
+   "market": "synthetic_index",
+   "submarket": "step_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "stpRNG5",
+   "underlying_symbol_name": "Step Index 500",
+   "market": "synthetic_index",
+   "submarket": "step_index",
+   "subgroup": "synthetics",
+   "pip_size": 0.1,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "frxEURUSD",
+   "underlying_symbol_name": "EUR/USD",
+   "market": "forex",
+   "submarket": "major_pairs",
+   "subgroup": "none",
+   "pip_size": 1e-05,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  },
+  {
+   "underlying_symbol": "OTC_SPC",
+   "underlying_symbol_name": "US 500",
+   "market": "indices",
+   "submarket": "americas_OTC",
+   "subgroup": "none",
+   "pip_size": 0.01,
+   "exchange_is_open": 1,
+   "is_trading_suspended": 0
+  }
+ ]
+}

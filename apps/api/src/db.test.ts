@@ -54,6 +54,20 @@ describe.skipIf(!url)("Postgres store", () => {
     expect(await store.listInstruments()).toHaveLength(2);
   });
 
+  it("marks instruments missing from a later discovery as unlisted and keeps first-seen time", async () => {
+    const [before] = (await store.listInstruments("deriv")).filter((i) => i.apiSymbol === "R_75");
+    expect(before!.listed).toBe(true);
+    expect(before!.firstSeenAt).toMatch(/^\d{4}-/);
+    await store.upsertInstruments([
+      { apiSymbol: "frxEURUSD", name: "EUR/USD", market: "forex", forexSymbol: "EUR/USD", family: null, decimals: 5, isOpen: true, isSuspended: false, rawMarket: "forex", rawSubmarket: "major_pairs" },
+    ]);
+    const r75 = (await store.listInstruments("deriv")).find((i) => i.apiSymbol === "R_75")!;
+    expect(r75.listed).toBe(false);
+    expect(r75.firstSeenAt).toBe(before!.firstSeenAt);
+    await store.upsertInstruments([{ ...r75, listed: undefined }]);
+    expect((await store.listInstruments("deriv")).find((i) => i.apiSymbol === "R_75")!.listed).toBe(true);
+  });
+
   it("stores the risk profile and the trade log", async () => {
     await store.saveRiskProfile("a@x", { balance: 5000, riskPct: 1 });
     expect(await store.getRiskProfile("a@x")).toEqual({ balance: 5000, riskPct: 1 });

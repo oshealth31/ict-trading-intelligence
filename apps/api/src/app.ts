@@ -1,7 +1,7 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
-import { FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind, pipSize } from "@ict/core";
-import { forexSymbolFromApi, isSupportedTimeframe, type MarketDataProvider, type Tick } from "@ict/market-data";
+import { DERIV_FAMILY_PROFILES, FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind, pipSize } from "@ict/core";
+import { diffCatalogue, forexSymbolFromApi, isSupportedTimeframe, type CatalogueChanges, type MarketDataProvider, type Tick } from "@ict/market-data";
 import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ict/ict-engine";
 import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
@@ -78,6 +78,23 @@ export function buildApp(deps: AppDeps) {
   const now = deps.now ?? (() => Date.now());
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
+  const CATALOGUE_KEY = "deriv:catalogue-changes";
+  /**
+   * One discovery run: fetch active_symbols, record what changed since the
+   * last stored list (nothing on the very first run: that is the baseline),
+   * then store. Instruments that disappear are kept and marked unlisted.
+   */
+  const refreshInstruments = async () => {
+    const before = await deps.store.listInstruments();
+    const list = await deps.provider.discoverInstruments();
+    if (!list.length) throw new Error("Deriv returned an empty instrument list; keeping the stored one.");
+    const changes = diffCatalogue(before, list);
+    const changed = changes.added.length + changes.removed.length + changes.suspended.length + changes.resumed.length > 0;
+    if (before.length && changed) await deps.store.saveCache(CATALOGUE_KEY, JSON.stringify(changes), now());
+    await deps.store.upsertInstruments(list);
+    instrumentsRefreshedAt = now();
+    return { list, changes: before.length ? changes : null };
+  };
   const loadSeries = createSeriesLoader(deps.provider, deps.store, { cacheMs: deps.seriesCacheMs ?? 20_000 });
   const calendar = createCalendarService({ store: deps.store, now, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.contactEmail ? { contactEmail: deps.contactEmail } : {}) });
   const risk = createRiskService(deps.store, loadSeries, now, (actor) => calendar.newsContext(actor));
@@ -226,7 +243,7 @@ export function buildApp(deps: AppDeps) {
 
   // ---------- instruments ----------
 
-  app.get<{ Querystring: { market?: string; refresh?: string } }>("/instruments", async (req, reply) => {
+  app.get<{ Querystring: { market?: string; refresh?: string; all?: string } }>("/instruments", async (req, reply) => {
     const market = req.query.market;
     if (market !== undefined && !isMarketKind(market)) return reply.code(400).send({ error: "market must be 'forex' or 'deriv'" });
     const maxAge = deps.instrumentsMaxAgeMs ?? 6 * 3600 * 1000;
@@ -234,14 +251,13 @@ export function buildApp(deps: AppDeps) {
     let refreshError: string | null = null;
     if (stale || req.query.refresh === "1") {
       try {
-        const list = await deps.provider.discoverInstruments();
-        await deps.store.upsertInstruments(list);
-        instrumentsRefreshedAt = now();
+        await refreshInstruments();
       } catch (e) {
         refreshError = e instanceof Error ? e.message : String(e);
       }
     }
-    const instruments = await deps.store.listInstruments(market);
+    const stored = await deps.store.listInstruments(market);
+    const instruments = req.query.all === "1" ? stored : stored.filter((i) => i.listed !== false);
     if (!instruments.length) {
       return reply.code(503).send({ error: "No instrument list available: the Deriv feed could not be reached and nothing is stored yet.", detail: refreshError });
     }
@@ -250,6 +266,48 @@ export function buildApp(deps: AppDeps) {
       source: refreshError ? "stored" : "provider",
       refreshedAt: instrumentsRefreshedAt ? new Date(instrumentsRefreshedAt).toISOString() : null,
       warning: refreshError ? `Showing the last stored list. Refresh failed: ${refreshError}` : null,
+    };
+  });
+
+  /**
+   * The synthetic catalogue grouped by family, straight from the last
+   * active_symbols run. Nothing here is assumed: families with no
+   * instruments on this feed are reported as such.
+   */
+  app.get("/instruments/catalogue", async (_req, reply) => {
+    const all = await deps.store.listInstruments("deriv");
+    if (!all.length) return reply.code(503).send({ error: "No synthetic list stored yet: the Deriv feed has not been reached." });
+    const listed = all.filter((i) => i.listed !== false);
+    const families = DERIV_FAMILY_PROFILES.map((p) => {
+      const items = listed.filter((i) => i.family === p.family);
+      return {
+        family: p.family,
+        label: p.label,
+        cautions: p.cautions,
+        count: items.length,
+        open: items.filter((i) => i.isOpen && !i.isSuspended).length,
+        suspended: items.filter((i) => i.isSuspended).length,
+        instruments: items.map((i) => ({ apiSymbol: i.apiSymbol, name: i.name, decimals: i.decimals, isOpen: i.isOpen, isSuspended: i.isSuspended, submarket: i.rawSubmarket, firstSeenAt: i.firstSeenAt ?? null })),
+      };
+    });
+    const cached = await deps.store.getCache(CATALOGUE_KEY);
+    let lastChange: { at: string; changes: CatalogueChanges } | null = null;
+    if (cached) {
+      try {
+        lastChange = { at: new Date(cached.fetchedAt).toISOString(), changes: JSON.parse(cached.value) as CatalogueChanges };
+      } catch {
+        lastChange = null;
+      }
+    }
+    return {
+      source: "Deriv active_symbols (public feed)",
+      refreshedAt: instrumentsRefreshedAt ? new Date(instrumentsRefreshedAt).toISOString() : null,
+      total: listed.length,
+      families: families.filter((f) => f.count > 0),
+      notOffered: families.filter((f) => f.count === 0 && f.family !== "other").map((f) => f.label),
+      unclassified: families.find((f) => f.family === "other")?.instruments ?? [],
+      unlisted: all.filter((i) => i.listed === false).map((i) => ({ apiSymbol: i.apiSymbol, name: i.name })),
+      lastChange,
     };
   });
 
@@ -763,30 +821,25 @@ export function buildApp(deps: AppDeps) {
       }
     };
     await step("instruments", async () => {
-      const list = await deps.provider.discoverInstruments();
-      await deps.store.upsertInstruments(list);
-      instrumentsRefreshedAt = now();
+      const { list, changes } = await refreshInstruments();
       const forex = list.filter((i) => i.market === "forex");
-      return { forex: forex.length, supportedForex: forex.filter((i) => i.forexSymbol).map((i) => i.forexSymbol).sort(), deriv: list.filter((i) => i.market === "deriv").length, derivSample: list.filter((i) => i.market === "deriv").slice(0, 6).map((i) => i.apiSymbol) };
+      return { forex: forex.length, supportedForex: forex.filter((i) => i.forexSymbol).map((i) => i.forexSymbol).sort(), deriv: list.filter((i) => i.market === "deriv").length, derivByFamily: Object.fromEntries([...new Set(list.filter((i) => i.market === "deriv").map((i) => i.family))].map((f) => [f, list.filter((i) => i.family === f).length])), changes };
     });
-    // Research (Deriv Stage A): the real active_symbols fields and the synthetic catalogue.
-    const raw = (deps.provider as unknown as { rawActiveSymbols?: (m: "brief" | "full") => Promise<Array<Record<string, unknown>>> }).rawActiveSymbols;
-    if (raw) {
-      for (const mode of ["brief", "full"] as const) {
-        await step(`active_symbols ${mode}`, async () => {
-          const items = await raw.call(deps.provider, mode);
-          const synth = items.filter((i) => String(i.market ?? "").includes("synthetic"));
-          const keys = [...new Set(items.flatMap((i) => Object.keys(i)))].sort();
-          const markets = [...new Set(items.map((i) => `${i.market}/${i.submarket}`))].sort();
-          return {
-            count: items.length,
-            keys,
-            markets,
-            example: synth[0] ?? items[0] ?? null,
-            ...(mode === "brief" ? { synthetics: synth.map((i) => [i.underlying_symbol ?? i.symbol, i.underlying_symbol_name ?? i.display_name, i.submarket, i.pip_size ?? i.pip, i.exchange_is_open, i.is_trading_suspended]) } : {}),
-          };
-        });
-      }
+    // Research (Deriv Stage A): which read-only calls answer without an account.
+    const research = (deps.provider as unknown as { research?: (c: "contracts_for" | "trading_times", a: string) => Promise<Record<string, unknown>> }).research;
+    if (research) {
+      await step("research contracts_for R_75", async () => {
+        const r = await research.call(deps.provider, "contracts_for", "R_75");
+        const cf = r.contracts_for as { available?: Array<Record<string, unknown>> } | undefined;
+        const avail = cf?.available ?? [];
+        return { answered: !!cf, contracts: avail.length, keys: [...new Set(avail.flatMap((x) => Object.keys(x)))].sort(), types: [...new Set(avail.map((x) => x.contract_type))].sort(), example: avail.find((x) => x.contract_type === "MULTUP") ?? avail[0] ?? null };
+      });
+      await step("research trading_times", async () => {
+        const r = await research.call(deps.provider, "trading_times", "today");
+        const tt = r.trading_times as { markets?: Array<{ name?: string; submarkets?: Array<{ name?: string; symbols?: Array<Record<string, unknown>> }> }> } | undefined;
+        const derived = tt?.markets?.find((m) => /deriv|synthetic/i.test(m.name ?? ""));
+        return { answered: !!tt, markets: tt?.markets?.map((m) => m.name), derivedSubmarkets: derived?.submarkets?.map((s) => s.name), example: derived?.submarkets?.[0]?.symbols?.[0] ?? null };
+      });
     }
     for (const [sym, tf] of [["frxEURUSD", "5M"], ["R_75", "1M"], ["frxEURUSD", "W"]] as const) {
       await step(`candles ${sym} ${tf}`, async () => {

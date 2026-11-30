@@ -137,6 +137,32 @@ export interface TradeRow {
 }
 
 /** All calls go through the web origin (/api → API server). */
+export interface CatalogueChanges {
+  added: string[];
+  removed: string[];
+  suspended: string[];
+  resumed: string[];
+}
+
+export interface SyntheticCatalogue {
+  source: string;
+  refreshedAt: string | null;
+  total: number;
+  families: Array<{
+    family: string;
+    label: string;
+    cautions: string[];
+    count: number;
+    open: number;
+    suspended: number;
+    instruments: Array<{ apiSymbol: string; name: string; decimals: number; isOpen: boolean; isSuspended: boolean; submarket: string; firstSeenAt: string | null }>;
+  }>;
+  notOffered: string[];
+  unclassified: Array<{ apiSymbol: string; name: string }>;
+  unlisted: Array<{ apiSymbol: string; name: string }>;
+  lastChange: { at: string; changes: CatalogueChanges } | null;
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`/api${path}`, { credentials: "same-origin", cache: "no-store" });
   const body = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -187,6 +213,7 @@ export interface CandlesResponse {
 export const api = {
   health: () => get<Health>("/health"),
   me: () => get<{ email: string; role: string } | null>("/auth/me"),
+  catalogue: () => get<SyntheticCatalogue>("/instruments/catalogue"),
   instruments: (market: "forex" | "deriv") =>
     get<{ instruments: DiscoveredInstrument[]; source: string; warning: string | null }>(`/instruments?market=${market}`),
   candles: (symbol: string, tf: string, count = 300) => get<CandlesResponse>(`/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&count=${count}`),

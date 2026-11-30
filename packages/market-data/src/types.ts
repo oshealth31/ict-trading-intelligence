@@ -82,6 +82,10 @@ export interface DiscoveredInstrument {
   isSuspended: boolean;
   rawMarket: string;
   rawSubmarket: string;
+  /** False once a later discovery no longer lists it (kept, never deleted). */
+  listed?: boolean;
+  /** ISO time it first appeared in a discovery run. */
+  firstSeenAt?: string;
 }
 
 /** The provider contract every data source implements. */

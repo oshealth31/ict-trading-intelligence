@@ -1,0 +1,87 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hash } from "@node-rs/argon2";
+import { DerivClient } from "@ict/market-data";
+import { startMockDeriv, type MockDeriv } from "@ict/market-data/testing";
+import { buildApp } from "./app";
+import { createMemoryStore } from "./memory-store";
+
+const offline = (async () => {
+  throw new Error("offline");
+}) as unknown as typeof fetch;
+
+const NOW = 1_800_100_000; // a Tuesday (UTC)
+const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+
+describe("Deriv Stage B: tick endpoints", () => {
+  let server: MockDeriv;
+  let provider: DerivClient;
+  let app: ReturnType<typeof buildApp>;
+  let cookie = "";
+  const history: Array<[number, number]> = [];
+  for (let e = NOW - 3600; e < NOW; e += 2) if (e < NOW - 600 || e >= NOW - 300) history.push([e, 40000 + (e % 50)]);
+
+  beforeAll(async () => {
+    server = await startMockDeriv(0, {
+      tickHistory: () => history,
+      tradingTimes: {
+        markets: [
+          { name: "Derived", submarkets: [
+            { name: "Continuous Indices", symbols: [{ name: "Volatility 75 Index", underlying_symbol: "R_75", times: { open: ["00:00:00"], close: ["23:59:59"] }, trading_days: ["Sun", ...days, "Sat"] }] },
+            { name: "Forex Basket", symbols: [{ name: "EUR Basket", underlying_symbol: "WLDEUR", times: { open: ["--"], close: ["--"] }, trading_days: days }] },
+          ] },
+        ],
+      },
+    });
+    provider = new DerivClient({ url: server.url, now: () => NOW * 1000 });
+    const auth = { adminEmail: "a@example.com", adminPasswordHash: await hash("a long enough passphrase", { algorithm: 2 }), sessionSecret: "s".repeat(40) };
+    app = buildApp({ provider, store: createMemoryStore(), auth, storeKind: "memory", fetch: offline, now: () => NOW * 1000 });
+    const login = await app.inject({ method: "POST", url: "/auth/login", payload: { email: "a@example.com", password: "a long enough passphrase" } });
+    cookie = String(login.headers["set-cookie"]).split(";")[0]!;
+  });
+  afterAll(async () => {
+    provider.close();
+    await server.close();
+  });
+  const get = (url: string) => app.inject({ method: "GET", url, headers: { cookie } });
+
+  it("returns cleaned tick history with the gap reported, not filled", async () => {
+    const r = await get("/ticks?symbol=R_75&minutes=60");
+    expect(r.statusCode).toBe(200);
+    const b = r.json();
+    expect(b.kind).toBe("ticks");
+    expect(b.ticks.length).toBe(history.length);
+    expect(b.report.intervalSec).toBe(2);
+    expect(b.report.gaps).toEqual([{ from: NOW - 602, to: NOW - 300, seconds: 302, reason: "missing" }]);
+  });
+
+  it("validates tick queries", async () => {
+    expect((await get("/ticks?symbol=R_75&minutes=500")).statusCode).toBe(400);
+    expect((await get("/ticks")).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: "/ticks?symbol=R_75" })).statusCode).toBe(401);
+  });
+
+  it("serves bars built from ticks through /candles", async () => {
+    const s = (await get("/candles?symbol=R_75&tf=30S&count=100")).json();
+    expect(s.kind).toBe("aggregated");
+    expect(s.candles.length).toBeGreaterThan(80);
+    expect(s.tickReport.gaps).toHaveLength(1);
+    const t = (await get("/candles?symbol=R_75&tf=100T&count=10")).json();
+    expect(t.candles).toHaveLength(10);
+    expect((await get("/candles?symbol=R_75&tf=7T")).json().error).toMatch(/100T/);
+  });
+
+  it("reports trading hours and open-now from the feed", async () => {
+    const r = (await get("/trading-times?symbols=R_75,WLDEUR")).json();
+    expect(r.source).toMatch(/trading_times/);
+    expect(r.symbols).toEqual([
+      { symbol: "R_75", name: "Volatility 75 Index", hours: "Every day, 00:00–23:59 GMT", openNow: true },
+      { symbol: "WLDEUR", name: "EUR Basket", hours: "Mon, Tue, Wed, Thu, Fri, closed today", openNow: false },
+    ]);
+  });
+
+  it("shows live subscription health", async () => {
+    const r = (await get("/ticks/health")).json();
+    expect(r.feed.provider).toBe("deriv");
+    expect(Array.isArray(r.subscriptions)).toBe(true);
+  });
+});

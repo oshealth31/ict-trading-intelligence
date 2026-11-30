@@ -1,4 +1,5 @@
 import { aggregatedFrom } from "./series";
+import { ticksToCandles } from "./aggregate";
 import { classifyActiveSymbols, type RawActiveSymbol } from "./classify";
 import { granularityOf, isNative, isSupportedTimeframe, nominalSeconds } from "./timeframes";
 import { markCompleteness, validateCandles } from "./validate";
@@ -10,7 +11,13 @@ import {
   type FeedStatus,
   type MarketDataProvider,
   type Tick,
+  type TickRange,
+  type TickRangeOptions,
+  type TickStreamGap,
+  type TickSubscriptionHealth,
 } from "./types";
+import { anchoredTickBars, cleanTicks, medianInterval, parseTickTimeframe, TICK_BAR_BLOCK_SEC } from "./ticks";
+import { parseTradingTimes, type TradingHours } from "./trading-times";
 
 /** Minimal WebSocket surface we rely on (browser / Node 22 / `ws`). */
 export interface WebSocketLike {
@@ -33,6 +40,10 @@ export interface DerivClientOptions {
   /** Reconnect backoff: base delay, doubled per attempt, capped. */
   backoffBaseMs?: number;
   backoffMaxMs?: number;
+  /** A live subscription silent for this long is re-subscribed (default 60 s). */
+  staleTickMs?: number;
+  /** Most ticks fetched to fill one reconnect gap (default 5,000). */
+  backfillMaxTicks?: number;
   /** After this many failed attempts the feed is reported "unavailable" (retries continue). */
   unavailableAfter?: number;
   now?: () => number;
@@ -62,10 +73,22 @@ interface TickSub {
   listeners: Set<(t: Tick) => void>;
   subscriptionId: string | null;
   inFlight: boolean;
+  lastEpoch: number | null;
+  lastTickAt: number | null;
+  /** While history is being fetched after a reconnect, live ticks wait here. */
+  backfilling: boolean;
+  queue: Tick[];
+  resubscribes: number;
+  /** Earliest time the watchdog may re-subscribe again (doubles per try). */
+  nextStaleCheck: number;
+  staleTries: number;
+  backfilledTicks: number;
+  lastGap: TickStreamGap | null;
 }
 
 const OPEN = 1;
 const MAX_COUNT = 5000;
+const MAX_RANGE_TICKS = 50_000;
 
 /**
  * Deriv market-data provider over the documented public WebSocket.
@@ -79,6 +102,7 @@ export class DerivClient implements MarketDataProvider {
   private pending = new Map<number, Pending>();
   private subs = new Map<string, TickSub>();
   private statusListeners = new Set<(s: FeedStatus) => void>();
+  private gapListeners = new Set<(g: TickStreamGap) => void>();
   private st: FeedStatus;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -97,6 +121,8 @@ export class DerivClient implements MarketDataProvider {
       backoffBaseMs: options.backoffBaseMs ?? 1000,
       backoffMaxMs: options.backoffMaxMs ?? 30000,
       unavailableAfter: options.unavailableAfter ?? 5,
+      staleTickMs: options.staleTickMs ?? 60000,
+      backfillMaxTicks: options.backfillMaxTicks ?? 5000,
       now: options.now ?? (() => Date.now()),
     };
     this.st = { state: "idle", provider: this.name, since: this.opts.now(), lastMessageAt: null, reconnectAttempts: 0, lastError: null };
@@ -191,6 +217,7 @@ export class DerivClient implements MarketDataProvider {
       this.request({ ping: 1 }).catch(() => {
         /* a failed ping surfaces through onclose */
       });
+      this.checkStaleSubscriptions();
     }, this.opts.pingIntervalMs);
   }
 
@@ -250,7 +277,103 @@ export class DerivClient implements MarketDataProvider {
     const tick: Tick = { symbol: t.symbol, epoch: t.epoch!, quote: t.quote! };
     if (Number.isFinite(t.bid)) tick.bid = t.bid;
     if (Number.isFinite(t.ask)) tick.ask = t.ask;
+    this.deliver(sub, tick);
+  }
+
+  /** Live ticks wait while a reconnect gap is being filled, then follow in order. */
+  private deliver(sub: TickSub, tick: Tick) {
+    if (sub.backfilling) {
+      sub.queue.push(tick);
+      if (sub.queue.length > 10_000) sub.queue.shift();
+      return;
+    }
+    this.emit(sub, tick);
+  }
+
+  /** Sends a tick once: anything at or before the last delivered epoch is dropped. */
+  private emit(sub: TickSub, tick: Tick) {
+    if (sub.lastEpoch !== null && tick.epoch <= sub.lastEpoch) return;
+    sub.lastEpoch = tick.epoch;
+    sub.lastTickAt = this.opts.now();
+    if (!tick.backfill) sub.staleTries = 0;
     for (const l of sub.listeners) l(tick);
+  }
+
+  private reportGap(sub: TickSub, gap: TickStreamGap) {
+    sub.lastGap = gap;
+    for (const l of this.gapListeners) l(gap);
+  }
+
+  /**
+   * Fills the ticks missed while disconnected from tick history, then
+   * releases the live ticks that arrived meanwhile. Anything that cannot be
+   * recovered is reported as a gap, never filled in.
+   */
+  private async backfill(sub: TickSub) {
+    if (sub.backfilling || sub.lastEpoch === null) return;
+    sub.backfilling = true;
+    const from = sub.lastEpoch;
+    try {
+      const r = await this.fetchTickPages(sub.symbol, { start: from + 1, maxTicks: this.opts.backfillMaxTicks });
+      const fresh = cleanTicks(r.ticks).ticks.filter((t) => t.epoch > from);
+      if (r.truncated && fresh.length) {
+        this.reportGap(sub, { symbol: sub.symbol, from, to: fresh[0]!.epoch, reason: "backfill-limit", detail: `More than ${this.opts.backfillMaxTicks} ticks were missed; the oldest could not be recovered.` });
+      }
+      for (const t of fresh) {
+        this.emit(sub, { ...t, backfill: true });
+        sub.backfilledTicks++;
+      }
+    } catch (e) {
+      const next = sub.queue[0]?.epoch ?? from;
+      this.reportGap(sub, { symbol: sub.symbol, from, to: next, reason: "backfill-failed", detail: e instanceof Error ? e.message : String(e) });
+    } finally {
+      sub.backfilling = false;
+      for (const t of sub.queue.splice(0)) this.emit(sub, t);
+    }
+  }
+
+  /**
+   * Watchdog, run with each ping: a subscription silent for staleTickMs is
+   * forgotten and re-subscribed, with missed ticks backfilled. Retries back
+   * off (doubling, up to 15 minutes) so a closed market is not hammered.
+   * Returns the symbols re-subscribed.
+   */
+  checkStaleSubscriptions(): string[] {
+    const now = this.opts.now();
+    const out: string[] = [];
+    if (this.st.state !== "connected") return out;
+    for (const sub of this.subs.values()) {
+      if (!sub.subscriptionId || sub.backfilling || sub.inFlight) continue;
+      const last = sub.lastTickAt ?? sub.nextStaleCheck;
+      if (now - last < this.opts.staleTickMs || now < sub.nextStaleCheck) continue;
+      sub.staleTries++;
+      sub.resubscribes++;
+      sub.nextStaleCheck = now + Math.min(15 * 60_000, this.opts.staleTickMs * 2 ** sub.staleTries);
+      const id = sub.subscriptionId;
+      sub.subscriptionId = null;
+      this.request({ forget: id }).catch(() => undefined);
+      void this.backfill(sub);
+      this.sendSubscribe(sub);
+      out.push(sub.symbol);
+    }
+    return out;
+  }
+
+  onTickGap(listener: (g: TickStreamGap) => void): () => void {
+    this.gapListeners.add(listener);
+    return () => this.gapListeners.delete(listener);
+  }
+
+  tickHealth(): TickSubscriptionHealth[] {
+    const now = this.opts.now();
+    return [...this.subs.values()].map((s) => ({
+      symbol: s.symbol,
+      lastEpoch: s.lastEpoch,
+      ageSec: s.lastTickAt === null ? null : Math.round((now - s.lastTickAt) / 1000),
+      resubscribes: s.resubscribes,
+      backfilledTicks: s.backfilledTicks,
+      lastGap: s.lastGap,
+    }));
   }
 
   /** Sends a request and waits for the matching response. */
@@ -315,6 +438,114 @@ export class DerivClient implements MarketDataProvider {
     return out;
   }
 
+  private parseHistory(symbol: string, msg: DerivMessage): Tick[] {
+    const prices = msg.history?.prices ?? [];
+    const times = msg.history?.times ?? [];
+    const out: Tick[] = [];
+    for (let i = 0; i < Math.min(prices.length, times.length); i++) {
+      const quote = Number(prices[i]);
+      const epoch = Number(times[i]);
+      if (Number.isFinite(quote) && Number.isFinite(epoch)) out.push({ symbol, epoch, quote });
+    }
+    return out.sort((a, b) => a.epoch - b.epoch);
+  }
+
+  /**
+   * Pages through ticks_history (5,000 ticks per request). Works whichever
+   * way the provider counts a full page (back from end or forward from
+   * start), and stops at maxTicks, keeping the newest.
+   */
+  private async fetchTickPages(symbol: string, o: TickRangeOptions): Promise<{ ticks: Tick[]; decimals: number | null; pages: number; truncated: boolean }> {
+    const cap = Math.max(1, Math.min(o.maxTicks ?? 20_000, MAX_RANGE_TICKS));
+    let start = o.start;
+    let end: number | "latest" = o.end ?? "latest";
+    const all = new Map<number, Tick>();
+    let pages = 0;
+    let decimals: number | null = null;
+    let truncated = false;
+    const maxPages = Math.ceil(cap / MAX_COUNT) + 2;
+    while (pages < maxPages) {
+      const want = Math.min(MAX_COUNT, cap - all.size);
+      if (want <= 0) {
+        truncated = true;
+        break;
+      }
+      const req: Record<string, unknown> = { ticks_history: symbol, style: "ticks", end: String(end), count: want };
+      if (start !== undefined) req.start = start;
+      const msg = await this.request(req);
+      pages++;
+      if (typeof msg.pip_size === "number") decimals = msg.pip_size;
+      const batch = this.parseHistory(symbol, msg).filter((t) => (start === undefined || t.epoch >= start) && (end === "latest" || t.epoch <= end));
+      const before = all.size;
+      for (const t of batch) all.set(t.epoch, t);
+      if (batch.length < want || all.size === before) break;
+      const first = batch[0]!.epoch;
+      const last = batch[batch.length - 1]!.epoch;
+      if (start === undefined || first > start) {
+        end = first - 1; // provider counted back from end
+        if (start !== undefined && end < start) break;
+      } else if (end === "latest" || last < end) {
+        start = last + 1; // provider counted forward from start
+      } else break;
+    }
+    if (all.size >= cap && o.start !== undefined) truncated = true;
+    const ticks = [...all.values()].sort((a, b) => a.epoch - b.epoch).slice(-cap);
+    return { ticks, decimals, pages, truncated: o.start !== undefined && truncated };
+  }
+
+  async getTickRange(symbol: string, opts: TickRangeOptions): Promise<TickRange> {
+    const r = await this.fetchTickPages(symbol, opts);
+    const { ticks, report } = cleanTicks(r.ticks, { isOpen: opts.isOpen });
+    return { symbol, ticks, decimals: r.decimals, report, pages: r.pages, truncated: r.truncated };
+  }
+
+  async getTickCandles(symbol: string, timeframe: string, opts: { count?: number; isOpen?: (epoch: number) => boolean } = {}): Promise<CandleSeries> {
+    const tf = parseTickTimeframe(timeframe);
+    if (!tf) throw new ProviderError(`Unsupported tick timeframe ${timeframe}`, "bad_timeframe");
+    const count = Math.max(1, Math.min(opts.count ?? 300, 1000));
+    const now = Math.floor(this.opts.now() / 1000);
+    let start: number;
+    if (tf.kind === "seconds") {
+      start = now - (count + 1) * tf.seconds;
+    } else {
+      // Estimate the window from the instrument's own tick rate, then start
+      // at a block boundary so the bars are the same on every fetch.
+      const sample = await this.getTicks(symbol, { count: 60 });
+      const interval = medianInterval(sample.map((t) => t.epoch)) ?? 2;
+      const span = Math.ceil(count * tf.n * interval * 1.1);
+      start = Math.floor((now - span) / TICK_BAR_BLOCK_SEC) * TICK_BAR_BLOCK_SEC;
+    }
+    const range = await this.getTickRange(symbol, { start, maxTicks: MAX_RANGE_TICKS, isOpen: opts.isOpen });
+    let ticks = range.ticks;
+    if (tf.kind === "ticks" && range.truncated && ticks.length) {
+      // The oldest ticks were cut: begin at the next whole block so counts stay exact.
+      const firstBlock = Math.ceil(ticks[0]!.epoch / TICK_BAR_BLOCK_SEC) * TICK_BAR_BLOCK_SEC;
+      ticks = ticks.filter((t) => t.epoch >= firstBlock);
+    }
+    const bars = (tf.kind === "seconds" ? ticksToCandles(ticks, tf.seconds, now) : anchoredTickBars(ticks, tf.n, now)).slice(-count);
+    const r = range.report;
+    return {
+      symbol,
+      timeframe,
+      kind: "aggregated",
+      decimals: range.decimals ?? 5,
+      candles: bars,
+      fetchedAt: this.opts.now(),
+      validation: {
+        ok: true,
+        errors: [],
+        warnings: r.gaps.map((g) => ({ index: -1, code: "gap", detail: `${g.reason === "closed" ? "Market closed" : "No ticks"} for ${g.seconds}s from ${new Date(g.from * 1000).toISOString()}` })),
+        removed: r.invalid + r.duplicates + r.conflicts,
+      },
+      tickReport: r,
+    };
+  }
+
+  async getTradingHours(): Promise<TradingHours> {
+    const msg = await this.request({ trading_times: "today" });
+    return parseTradingTimes(msg);
+  }
+
   private async nativeCandles(symbol: string, granularity: number, count: number, end?: number): Promise<{ candles: Candle[]; decimals: number | null }> {
     const msg = await this.request({
       ticks_history: symbol,
@@ -366,7 +597,21 @@ export class DerivClient implements MarketDataProvider {
   subscribeTicks(symbol: string, onTick: (t: Tick) => void): () => void {
     let sub = this.subs.get(symbol);
     if (!sub) {
-      sub = { symbol, listeners: new Set(), subscriptionId: null, inFlight: false };
+      sub = {
+        symbol,
+        listeners: new Set(),
+        subscriptionId: null,
+        inFlight: false,
+        lastEpoch: null,
+        lastTickAt: null,
+        backfilling: false,
+        queue: [],
+        resubscribes: 0,
+        nextStaleCheck: this.opts.now(),
+        staleTries: 0,
+        backfilledTicks: 0,
+        lastGap: null,
+      };
       this.subs.set(symbol, sub);
       this.sendSubscribe(sub);
     }
@@ -397,7 +642,12 @@ export class DerivClient implements MarketDataProvider {
 
   /** After a reconnect, restore every subscription that is not already pending. */
   private resubscribeAll() {
-    for (const sub of this.subs.values()) this.sendSubscribe(sub);
+    for (const sub of this.subs.values()) {
+      sub.nextStaleCheck = this.opts.now();
+      sub.lastTickAt = null;
+      if (sub.lastEpoch !== null) void this.backfill(sub);
+      this.sendSubscribe(sub);
+    }
   }
 
   /** Seconds per bar for a timeframe (exposed for callers). */

@@ -5,3 +5,5 @@ export * from "./aggregate";
 export * from "./classify";
 export * from "./series";
 export * from "./deriv-client";
+export * from "./ticks";
+export * from "./trading-times";

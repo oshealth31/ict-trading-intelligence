@@ -155,7 +155,7 @@ export interface SyntheticCatalogue {
     count: number;
     open: number;
     suspended: number;
-    instruments: Array<{ apiSymbol: string; name: string; decimals: number; isOpen: boolean; isSuspended: boolean; submarket: string; firstSeenAt: string | null }>;
+    instruments: Array<{ apiSymbol: string; name: string; decimals: number; isOpen: boolean; isSuspended: boolean; submarket: string; firstSeenAt: string | null; hours: string | null; openNow: boolean | null }>;
   }>;
   notOffered: string[];
   unclassified: Array<{ apiSymbol: string; name: string }>;

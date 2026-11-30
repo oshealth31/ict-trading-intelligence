@@ -1,7 +1,7 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import { DERIV_FAMILY_PROFILES, FOREX_INSTRUMENTS, MARKET_FEATURES, isMarketKind, pipSize } from "@ict/core";
-import { diffCatalogue, forexSymbolFromApi, isSupportedTimeframe, type CatalogueChanges, type MarketDataProvider, type Tick } from "@ict/market-data";
+import { describeHours, diffCatalogue, ticksToCandles, forexSymbolFromApi, isOpenAt, isSupportedTimeframe, isTickTimeframe, ProviderError, TICK_TIMEFRAMES, type CatalogueChanges, type CandleSeries, type TradingHours, type MarketDataProvider, type Tick } from "@ict/market-data";
 import { analyze, keyLevels, multiTimeframe, type Analysis, type Bar } from "@ict/ict-engine";
 import { DEFAULT_MODEL_CONFIG, MODELS, toDerivStatus } from "@ict/ict-models";
 import { ask, buildFacts, readScreenshot, type Llm } from "@ict/ai-analyst";
@@ -79,6 +79,47 @@ export function buildApp(deps: AppDeps) {
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
   const CATALOGUE_KEY = "deriv:catalogue-changes";
+
+  /**
+   * Trading hours from the public trading_times call, fetched once per UTC
+   * day and kept in the store so a restart does not need the feed. If they
+   * cannot be had, callers get null and fall back to plain gap reporting.
+   */
+  const HOURS_KEY = "deriv:trading-hours";
+  let hours: { day: string; data: TradingHours } | null = null;
+  const tradingHours = async (): Promise<TradingHours | null> => {
+    const day = new Date(now()).toISOString().slice(0, 10);
+    if (hours?.day === day) return hours.data;
+    try {
+      const data = await deps.provider.getTradingHours();
+      if (Object.keys(data).length) {
+        hours = { day, data };
+        await deps.store.saveCache(HOURS_KEY, JSON.stringify(hours), now()).catch(() => undefined);
+        return data;
+      }
+    } catch {
+      /* fall through to the stored copy */
+    }
+    const cached = await deps.store.getCache(HOURS_KEY).catch(() => null);
+    if (cached) {
+      try {
+        const parsed = JSON.parse(cached.value) as { day: string; data: TradingHours };
+        if (parsed.day === day) hours = parsed;
+        return parsed.data;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+  const openCheck = async (symbol: string) => {
+    const h = await tradingHours();
+    if (!h || !h[symbol]) return undefined;
+    return (epoch: number) => isOpenAt(h, symbol, epoch) !== false;
+  };
+
+  /** Bars built from ticks are costly (up to 10 history requests): cached briefly. */
+  const tickCandleCache = new Map<string, { at: number; data: CandleSeries }>();
   /**
    * One discovery run: fetch active_symbols, record what changed since the
    * last stored list (nothing on the very first run: that is the baseline),
@@ -278,6 +319,9 @@ export function buildApp(deps: AppDeps) {
     const all = await deps.store.listInstruments("deriv");
     if (!all.length) return reply.code(503).send({ error: "No synthetic list stored yet: the Deriv feed has not been reached." });
     const listed = all.filter((i) => i.listed !== false);
+    const h = await tradingHours();
+    const nowSec = Math.floor(now() / 1000);
+    const hoursOf = (s: string) => (h?.[s] ? { hours: describeHours(h[s]!), openNow: isOpenAt(h, s, nowSec) } : { hours: null, openNow: null });
     const families = DERIV_FAMILY_PROFILES.map((p) => {
       const items = listed.filter((i) => i.family === p.family);
       return {
@@ -287,7 +331,7 @@ export function buildApp(deps: AppDeps) {
         count: items.length,
         open: items.filter((i) => i.isOpen && !i.isSuspended).length,
         suspended: items.filter((i) => i.isSuspended).length,
-        instruments: items.map((i) => ({ apiSymbol: i.apiSymbol, name: i.name, decimals: i.decimals, isOpen: i.isOpen, isSuspended: i.isSuspended, submarket: i.rawSubmarket, firstSeenAt: i.firstSeenAt ?? null })),
+        instruments: items.map((i) => ({ apiSymbol: i.apiSymbol, name: i.name, decimals: i.decimals, isOpen: i.isOpen, isSuspended: i.isSuspended, submarket: i.rawSubmarket, firstSeenAt: i.firstSeenAt ?? null, ...hoursOf(i.apiSymbol) })),
       };
     });
     const cached = await deps.store.getCache(CATALOGUE_KEY);
@@ -317,10 +361,59 @@ export function buildApp(deps: AppDeps) {
     const { symbol, tf = "1H" } = req.query;
     const count = Math.min(5000, Math.max(1, Number(req.query.count ?? 300) || 300));
     if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required (provider symbol, e.g. frxEURUSD)" });
-    if (!isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}` });
+    if (isTickTimeframe(tf)) {
+      const key = `${symbol}|${tf}|${Math.min(count, 1000)}`;
+      const hit = tickCandleCache.get(key);
+      if (hit && now() - hit.at < 5000) return hit.data;
+      try {
+        const data = await deps.provider.getTickCandles(symbol, tf, { count: Math.min(count, 1000), isOpen: await openCheck(symbol) });
+        tickCandleCache.set(key, { at: now(), data });
+        if (tickCandleCache.size > 200) tickCandleCache.delete(tickCandleCache.keys().next().value!);
+        return data;
+      } catch (e) {
+        const bad = e instanceof ProviderError && /invalid|bad_timeframe/i.test(`${e.code} ${e.message}`);
+        return reply.code(bad ? 400 : 503).send({ error: bad ? (e as Error).message : "Tick history is unavailable right now. Nothing is shown rather than estimated." });
+      }
+    }
+    if (!isSupportedTimeframe(tf)) return reply.code(400).send({ error: `Unsupported timeframe ${tf}. Tick-built timeframes: ${TICK_TIMEFRAMES.join(", ")}` });
     const r = await loadSeries(symbol, tf, count);
     if (!r.ok) return reply.code(r.status).send(r.body);
     return r.data;
+  });
+
+  /**
+   * Raw tick history: the newest `count` ticks (max 5,000), or the last
+   * `minutes` (max 60). Ticks are cleaned and gaps reported, never filled.
+   */
+  app.get<{ Querystring: { symbol?: string; count?: string; minutes?: string } }>("/ticks", async (req, reply) => {
+    const { symbol } = req.query;
+    if (!symbol || !SYMBOL_RE.test(symbol)) return reply.code(400).send({ error: "symbol is required" });
+    const minutes = req.query.minutes !== undefined ? Number(req.query.minutes) : null;
+    if (minutes !== null && !(minutes >= 1 && minutes <= 60)) return reply.code(400).send({ error: "minutes must be between 1 and 60" });
+    const count = Math.min(5000, Math.max(1, Number(req.query.count ?? 1000) || 1000));
+    try {
+      const isOpen = await openCheck(symbol);
+      const r = minutes !== null
+        ? await deps.provider.getTickRange(symbol, { start: Math.floor(now() / 1000) - minutes * 60, maxTicks: 50_000, isOpen })
+        : await deps.provider.getTickRange(symbol, { maxTicks: count, isOpen });
+      return { symbol, kind: "ticks", source: "Deriv ticks_history", decimals: r.decimals, ticks: r.ticks, report: r.report, pages: r.pages, truncated: r.truncated };
+    } catch (e) {
+      const bad = e instanceof ProviderError && /invalid/i.test(`${e.code} ${e.message}`);
+      return reply.code(bad ? 400 : 503).send({ error: bad ? (e as Error).message : "Tick history is unavailable right now." });
+    }
+  });
+
+  /** Live subscription health: last tick, refilled ticks, re-subscriptions, gaps. */
+  app.get("/ticks/health", async () => ({ feed: deps.provider.status(), subscriptions: deps.provider.tickHealth() }));
+
+  /** Today's trading hours for the given symbols (or all known), with open-now. */
+  app.get<{ Querystring: { symbols?: string } }>("/trading-times", async (req, reply) => {
+    const h = await tradingHours();
+    if (!h) return reply.code(503).send({ error: "Trading hours are unavailable right now." });
+    const wanted = (req.query.symbols ?? "").split(",").map((s) => s.trim()).filter((s) => SYMBOL_RE.test(s));
+    const nowSec = Math.floor(now() / 1000);
+    const list = (wanted.length ? wanted : Object.keys(h)).filter((s) => h[s]).map((s) => ({ symbol: s, name: h[s]!.name, hours: describeHours(h[s]!), openNow: isOpenAt(h, s, nowSec) }));
+    return { source: "Deriv trading_times", date: new Date(now()).toISOString().slice(0, 10), symbols: list };
   });
 
   // ---------- ICT analysis ----------
@@ -798,10 +891,13 @@ export function buildApp(deps: AppDeps) {
     send("status", deps.provider.status());
     const offs = symbols.map((s) => deps.provider.subscribeTicks(s, (t: Tick) => send("tick", t)));
     const offStatus = deps.provider.onStatus((s) => send("status", s));
+    const wanted = new Set(symbols);
+    const offGap = deps.provider.onTickGap((g) => wanted.has(g.symbol) && send("gap", g));
     const hb = setInterval(() => res.write(": heartbeat\n\n"), deps.sseHeartbeatMs ?? 15000);
     req.raw.on("close", () => {
       clearInterval(hb);
       offStatus();
+      offGap();
       for (const off of offs) off();
     });
   });
@@ -834,13 +930,42 @@ export function buildApp(deps: AppDeps) {
         const avail = cf?.available ?? [];
         return { answered: !!cf, contracts: avail.length, keys: [...new Set(avail.flatMap((x) => Object.keys(x)))].sort(), types: [...new Set(avail.map((x) => x.contract_type))].sort(), example: avail.find((x) => x.contract_type === "MULTUP") ?? avail[0] ?? null };
       });
-      await step("research trading_times", async () => {
-        const r = await research.call(deps.provider, "trading_times", "today");
-        const tt = r.trading_times as { markets?: Array<{ name?: string; submarkets?: Array<{ name?: string; symbols?: Array<Record<string, unknown>> }> }> } | undefined;
-        const derived = tt?.markets?.find((m) => /deriv|synthetic/i.test(m.name ?? ""));
-        return { answered: !!tt, markets: tt?.markets?.map((m) => m.name), derivedSubmarkets: derived?.submarkets?.map((s) => s.name), example: derived?.submarkets?.[0]?.symbols?.[0] ?? null };
-      });
     }
+    // Deriv Stage B: tick history against the real feed.
+    const nowSec = Math.floor(now() / 1000);
+    await step("ticks 1HZ75V 2h", async () => {
+      const r = await deps.provider.getTickRange("1HZ75V", { start: nowSec - 7200, maxTicks: 50_000 });
+      return { ticks: r.ticks.length, pages: r.pages, truncated: r.truncated, first: r.ticks[0]?.epoch, last: r.ticks.at(-1)?.epoch, report: { ...r.report, gaps: r.report.gaps.slice(0, 3), gapCount: r.report.gaps.length } };
+    });
+    await step("ticks vs Deriv 1M candles R_75", async () => {
+      const r = await deps.provider.getTickRange("R_75", { start: nowSec - 1860, maxTicks: 50_000 });
+      const built = ticksToCandles(r.ticks, 60, nowSec).filter((c) => c.complete);
+      const native = (await deps.provider.getCandles("R_75", "1M", { count: 40 })).candles.filter((c) => c.complete);
+      const byTime = new Map(native.map((c) => [c.time, c]));
+      const d = r.decimals ?? 4;
+      const eq = (a: number, b: number) => a.toFixed(d) === b.toFixed(d);
+      let compared = 0;
+      let matched = 0;
+      const mismatches: unknown[] = [];
+      for (const b of built.slice(1)) {
+        const n = byTime.get(b.time);
+        if (!n) continue;
+        compared++;
+        if (eq(b.open, n.open) && eq(b.high, n.high) && eq(b.low, n.low) && eq(b.close, n.close)) matched++;
+        else if (mismatches.length < 3) mismatches.push({ time: b.time, fromTicks: [b.open, b.high, b.low, b.close], deriv: [n.open, n.high, n.low, n.close] });
+      }
+      return { ticks: r.ticks.length, compared, matched, mismatches };
+    });
+    await step("tick bars 1HZ75V 100T", async () => {
+      const s = await deps.provider.getTickCandles("1HZ75V", "100T", { count: 50 });
+      return { bars: s.candles.length, complete: s.candles.filter((c) => c.complete).length, first: s.candles[0]?.time, ticksKept: s.tickReport?.kept, gaps: s.tickReport?.gaps.length };
+    });
+    await step("trading hours", async () => {
+      const h = await tradingHours();
+      if (!h) return { available: false };
+      const pick = ["R_75", "1HZ75V", "BOOM1000", "WLDEUR", "WLDXAU", "RDBULL", "stpRNG"].filter((s) => h[s]);
+      return { symbols: Object.keys(h).length, sample: Object.fromEntries(pick.map((s) => [s, { hours: describeHours(h[s]!), openNow: isOpenAt(h, s, nowSec) }])) };
+    });
     for (const [sym, tf] of [["frxEURUSD", "5M"], ["R_75", "1M"], ["frxEURUSD", "W"]] as const) {
       await step(`candles ${sym} ${tf}`, async () => {
         const c = await deps.provider.getCandles(sym, tf, { count: 300 });

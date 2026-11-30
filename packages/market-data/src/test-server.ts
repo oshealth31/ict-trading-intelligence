@@ -29,6 +29,14 @@ export async function startMockDeriv(
     endEpoch?: () => number;
     /** Optional price series for local checks; the default is a gentle zigzag. */
     candles?: (granularity: number, end: number, count: number) => MockCandle[];
+    /**
+     * Tick history as [epoch, quote] pairs. ticks_history then honours
+     * start/end/count like the real API: a full page is the newest `count`
+     * ticks up to `end` (counted back from end).
+     */
+    tickHistory?: () => Array<[number, number]>;
+    /** Raw trading_times payload to return. */
+    tradingTimes?: unknown;
   } = {},
 ): Promise<MockDeriv> {
   const endEpoch = opts.endEpoch ?? (() => 1_800_000_000);
@@ -78,6 +86,17 @@ export async function startMockDeriv(
           return { epoch, open: o, high: Math.max(o, c) + 0.5, low: Math.min(o, c) - 0.5, close: c };
         });
         return send({ msg_type: "candles", candles, pip_size: 2 });
+      }
+      if (req.trading_times) {
+        return opts.tradingTimes ? send({ msg_type: "trading_times", trading_times: opts.tradingTimes }) : send({ msg_type: "error", error: { code: "NotAvailable", message: "No trading times in mock" } });
+      }
+      if (req.ticks_history && req.style === "ticks" && opts.tickHistory) {
+        const all = opts.tickHistory();
+        const end = req.end && req.end !== "latest" ? Number(req.end) : Infinity;
+        const start = req.start !== undefined ? Number(req.start) : -Infinity;
+        const count = Number(req.count ?? 5000);
+        const inRange = all.filter(([e]) => e >= start && e <= end).slice(-count);
+        return send({ msg_type: "history", history: { prices: inRange.map((x) => x[1]), times: inRange.map((x) => x[0]) }, pip_size: 2 });
       }
       if (req.ticks_history && req.style === "ticks") {
         const count = Number(req.count ?? 5);

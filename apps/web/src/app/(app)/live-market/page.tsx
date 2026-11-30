@@ -138,9 +138,12 @@ function SyntheticCatalogueCard() {
           <div className="mt-3 rounded-lg border border-line p-3">
             <ul className="grid grid-cols-1 gap-1 text-[12px] sm:grid-cols-2">
               {f.instruments.map((i) => (
-                <li key={i.apiSymbol} className="flex justify-between gap-2">
-                  <span>{i.name}</span>
-                  <span className="num text-faint">{i.apiSymbol} · {i.decimals} dp{i.isSuspended ? " · suspended" : !i.isOpen ? " · closed" : ""}</span>
+                <li key={i.apiSymbol} className="flex flex-col">
+                  <span className="flex justify-between gap-2">
+                    <span>{i.name}</span>
+                    <span className="num text-faint">{i.apiSymbol} · {i.decimals} dp{i.isSuspended ? " · suspended" : i.openNow === false || !i.isOpen ? " · closed now" : ""}</span>
+                  </span>
+                  {i.hours && <span className="text-[11px] text-faint">{i.hours}</span>}
                 </li>
               ))}
             </ul>

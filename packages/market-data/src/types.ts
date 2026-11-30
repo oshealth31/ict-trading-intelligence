@@ -1,3 +1,5 @@
+import type { TickReport } from "./ticks";
+import type { TradingHours } from "./trading-times";
 import type { DerivFamily, MarketKind } from "@ict/core";
 
 /** A single price update from the provider. Times are UTC epoch seconds. */
@@ -7,6 +9,8 @@ export interface Tick {
   quote: number;
   bid?: number;
   ask?: number;
+  /** True for a tick fetched from history to fill a reconnect gap. */
+  backfill?: boolean;
 }
 
 export interface Candle {
@@ -32,6 +36,8 @@ export interface Candle {
 export type SeriesKind = "historical" | "aggregated" | "ticks";
 
 export interface CandleSeries {
+  /** For bars built from ticks: what the ticks looked like. */
+  tickReport?: TickReport;
   symbol: string;
   timeframe: string;
   kind: SeriesKind;
@@ -95,6 +101,14 @@ export interface MarketDataProvider {
   discoverInstruments(): Promise<DiscoveredInstrument[]>;
   getCandles(symbol: string, timeframe: string, opts?: { count?: number; end?: number }): Promise<CandleSeries>;
   getTicks(symbol: string, opts?: { count?: number; end?: number }): Promise<Tick[]>;
+  /** Ticks between two times (or the newest maxTicks), paged and cleaned. */
+  getTickRange(symbol: string, opts: TickRangeOptions): Promise<TickRange>;
+  /** Tick bars ("100T") or seconds bars ("15S") built from tick history. */
+  getTickCandles(symbol: string, timeframe: string, opts?: { count?: number; isOpen?: (epoch: number) => boolean }): Promise<CandleSeries>;
+  getTradingHours(): Promise<TradingHours>;
+  /** Called when ticks missed during a disconnect could not all be recovered. */
+  onTickGap(listener: (g: TickStreamGap) => void): () => void;
+  tickHealth(): TickSubscriptionHealth[];
   subscribeTicks(symbol: string, onTick: (t: Tick) => void): () => void;
   onStatus(listener: (s: FeedStatus) => void): () => void;
   close(): void;
@@ -108,4 +122,45 @@ export class ProviderError extends Error {
     super(message);
     this.name = "ProviderError";
   }
+}
+
+export interface TickRangeOptions {
+  /** Epoch seconds; omit to take the newest maxTicks. */
+  start?: number;
+  /** Epoch seconds; omit for "latest". */
+  end?: number;
+  /** Safety cap (default 20,000, max 50,000). */
+  maxTicks?: number;
+  isOpen?: (epoch: number) => boolean;
+}
+
+export interface TickRange {
+  symbol: string;
+  ticks: Tick[];
+  decimals: number | null;
+  report: TickReport;
+  /** Provider requests used (each returns at most 5,000 ticks). */
+  pages: number;
+  /** True when maxTicks stopped the fetch before start was reached. */
+  truncated: boolean;
+}
+
+export interface TickStreamGap {
+  symbol: string;
+  /** Last tick received before the drop. */
+  from: number;
+  /** First tick recovered or received after it. */
+  to: number;
+  reason: "backfill-limit" | "backfill-failed";
+  detail: string;
+}
+
+export interface TickSubscriptionHealth {
+  symbol: string;
+  lastEpoch: number | null;
+  /** Seconds since the last tick arrived (by our clock). */
+  ageSec: number | null;
+  resubscribes: number;
+  backfilledTicks: number;
+  lastGap: TickStreamGap | null;
 }

@@ -22,8 +22,9 @@ Analysis-only trading intelligence for **Forex** and **Deriv synthetic indices**
 | 8 | Economic calendar (free official sources), news blackout, alerts | Done |
 | 9 | Backtesting without look-ahead, per-instrument validation, trading journal, replay and drawing tools | Done |
 | 10 | Hardening, optimisation and free deployment on Render | Done |
-| A | Deriv API research and dynamic instrument discovery ([notes](docs/deriv-api-research.md)) | **Done (awaiting approval)** |
-| B–H | Rest of the Deriv synthetic extension | Planned |
+| A | Deriv API research and dynamic instrument discovery ([notes](docs/deriv-api-research.md)) | Done |
+| B | Tick history, tick-built bars, refill after reconnect, trading hours | **Done (awaiting approval)** |
+| C–H | Rest of the Deriv synthetic extension | Planned |
 
 ## Demo data policy
 

@@ -55,3 +55,30 @@ Not offered on this feed today: DEX, Drift Switching, Multi Step, Skew Step, Tre
 - **`trading_times` works without an account.** It lists the Derived market's submarkets with open/close times and trading days (e.g. Volatility 10 (1s): 00:00:00–23:59:59, every day). Stage B/C can use it to tell "closed" from "missing data" for the basket indices.
 
 These are read-only facts about contracts; the system still has no way to buy or sell.
+
+# Deriv Stage B — Tick and historical data
+
+## What it does
+
+- **Tick history** (`GET /ticks?symbol=R_75&minutes=15` or `&count=1000`): pages through `ticks_history` (5,000 ticks per request, up to 50,000), whichever way the feed counts a full page. Ticks are sorted; invalid, repeated and conflicting ticks (same second, different price) are dropped and counted. The first tick received wins.
+- **Gaps are reported, never filled.** A gap is spacing over 5× the instrument's own median tick interval (and at least 10 s). With trading hours known, a gap during which the market was shut is labelled "closed" instead of "missing".
+- **Bars built from ticks** through `/candles`:
+  - **Seconds bars** (`5S`, `10S`, `15S`, `30S`) sit on fixed UTC boundaries. A period with no ticks gets no bar.
+  - **Tick bars** (`10T` to `1000T`) are counted from fixed 6-hour UTC block boundaries, so the same ticks always give the same bars, however the window is fetched (no repainting). A block's last bar may hold fewer ticks; it is complete once the block has ended.
+  - The bar still forming is always marked incomplete.
+- **Reconnection:**
+  - **Refill after a drop:** the feed reconnects with back-off. Each live subscription then refills the ticks missed while offline from tick history, in order and marked as refilled, before the live ticks that arrived meanwhile. A tick is never sent twice. If more than 5,000 were missed, the oldest can't be recovered: a gap event is sent (also on the live stream as `event: gap`) instead of inventing prices.
+  - **Silent subscriptions:** a watchdog re-subscribes (and refills) a subscription that has gone 60 s with no tick while the connection looks healthy. Repeats back off up to 15 minutes, so a closed market isn't hammered.
+- **Trading hours** (`GET /trading-times`): from the public `trading_times` call, fetched once a day and stored. The catalogue now shows each index's hours and whether it's open now.
+- **Health** (`GET /ticks/health`): per live subscription, the last tick, its age, ticks refilled, re-subscriptions and the last gap.
+
+## Verification against the real feed
+
+At start-up the server:
+
+- pulls two hours of Volatility 75 (1s) ticks (proves paging);
+- builds 1-minute bars from 30 minutes of Volatility 75 ticks and compares them bar by bar with Deriv's own 1-minute candles;
+- builds 100-tick bars;
+- reads trading hours.
+
+Results are in the self-check log.

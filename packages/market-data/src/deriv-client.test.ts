@@ -86,8 +86,8 @@ describe("DerivClient against a mock of the documented API", () => {
     await waitFor(() => got.length >= 1);
     server.dropAll();
     await waitFor(() => states.includes("reconnecting"));
-    await waitFor(() => client.status().state === "connected" && got.length >= 2);
-    server.pushTick("R_75", 1_800_000_010, 41010);
+    await waitFor(() => client.status().state === "connected" && server.received.filter((r) => r.ticks === "R_75").length >= 2);
+    server.pushTick("R_75", 1_800_009_999, 41010);
     await waitFor(() => got.some((t) => t.quote === 41010));
     const subscribes = server.received.filter((r) => r.ticks === "R_75");
     expect(subscribes.length).toBe(2);

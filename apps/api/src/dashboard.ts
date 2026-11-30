@@ -231,7 +231,7 @@ export function headline(forex: ForexWatchItem[], deriv: DerivWatchItem[]): { fo
   const dRecommended = deriv.reduce((n, d) => n + d.counts.recommended, 0);
   const dConfirmed = deriv.reduce((n, d) => n + d.counts.confirmed, 0);
   const dMonitoring = deriv.reduce((n, d) => n + d.counts.monitoring, 0);
-  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const plural = (n: number, w: string) => `${n} ${n === 1 ? w : w.endsWith("y") ? `${w.slice(0, -1)}ies` : `${w}s`}`;
   return {
     forex: !forex.length
       ? "No Forex pairs on your dashboard."

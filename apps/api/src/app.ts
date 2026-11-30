@@ -1447,7 +1447,7 @@ export function buildApp(deps: AppDeps) {
           headline: d.headline,
           forex: f.items.map((i) => `${i.symbol}: ${i.error ?? `${i.htfBias} bias, ${i.counts.confirmed} confirmed, ${i.counts.developing} developing${i.counts.blocked ? `, ${i.counts.blocked} blocked` : ""}`}`),
           news: { available: f.news.available, inWindow: !!f.news.activeWindow, highImpactNext24h: f.news.highImpactNext24h?.length ?? 0 },
-          deriv: z.items.map((i) => `${i.symbol}: ${i.error ?? `${i.counts.recommended} recommended, ${i.counts.confirmed} confirmed, ${i.counts.monitoring} monitoring${i.spikes ? `, ${i.spikes.count} spikes in ${i.spikes.windowBars} bars` : ""}`}`),
+          deriv: z.items.map((i) => `${i.symbol}: ${i.error ?? `${i.htfBias} bias${i.stale ? " STALE" : ""}${i.missing.length ? ` missing ${i.missing.join("/")}` : ""}, ${i.counts.recommended} recommended, ${i.counts.confirmed} confirmed, ${i.counts.monitoring} monitoring${i.spikes ? `, ${i.spikes.count} spikes in ${i.spikes.windowBars} bars` : ""}`}`),
           catalogue: z.catalogue,
           validatedPairs: z.validatedPairs.length,
           risk: d.risk,
@@ -1460,7 +1460,7 @@ export function buildApp(deps: AppDeps) {
             const a = Object.fromEntries(e.results.map((r) => [r.modelId, (r as { derivStatus?: string }).derivStatus]));
             const b = Object.fromEntries(first.strategies.map((s) => [s.modelId, s.status]));
             const diff = Object.keys(a).filter((k) => a[k] !== b[k]).map((k) => `${k}: setups ${a[k]} vs dashboard ${b[k]}`);
-            return { symbol: first.symbol, match: diff.length === 0, diff };
+            return { symbol: first.symbol, match: diff.length === 0, diff, fresh: { htfBias: e.r.mtf?.htfBias ?? null, stale: e.r.stale, missing: e.r.missing.map((m) => m.timeframe) }, dashboard: { htfBias: first.htfBias, stale: first.stale, missing: first.missing } };
           })(),
         };
       });

@@ -49,7 +49,9 @@ Not offered on this feed today: DEX, Drift Switching, Multi Step, Skew Step, Tre
 - `GET /instruments?market=deriv[&refresh=1][&all=1]` — picker list (listed only unless `all=1`).
 - `GET /instruments/catalogue` — families with counts, open/suspended, cautions, unclassified, unlisted, last change, not-offered families.
 
-## Open questions for later stages
+## Start-up probes (live, 2026-11-30)
 
-- Whether `contracts_for` answers without an account (probed at start-up; result in the self-check log). Needed for Stage F contract-based risk.
-- Exact trading hours of the basket indices (`trading_times`, probed at start-up).
+- **`contracts_for` works without an account.** For R_75 it returned 65 contract entries (35 types, including MULTUP/MULTDOWN multipliers, CALL/PUT, ACCU, TURBOS, vanillas). Fields include `min_stake`, `max_stake`, `default_stake`, `min_contract_duration`, `max_contract_duration`, `multiplier_range` and `cancellation_range` (multiplier example: multipliers 50/100/200/300/500, default stake 2). Stage F can read contract specifications from the feed instead of asking you to type them in.
+- **`trading_times` works without an account.** It lists the Derived market's submarkets with open/close times and trading days (e.g. Volatility 10 (1s): 00:00:00–23:59:59, every day). Stage B/C can use it to tell "closed" from "missing data" for the basket indices.
+
+These are read-only facts about contracts; the system still has no way to buy or sell.

@@ -1121,7 +1121,12 @@ export function buildApp(deps: AppDeps) {
       try {
         out[name] = await fn();
       } catch (e) {
-        out[name] = { error: e instanceof Error ? e.message : String(e) };
+        // Some errors carry no message (e.g. AggregateError from a failed connection): record what they are.
+        const err = e as Error & { errors?: unknown[]; code?: string };
+        out[name] = {
+          error: e instanceof Error ? e.message || `${err.name}${err.code ? ` ${err.code}` : ""}` : String(e),
+          ...(e instanceof Error && !e.message ? { name: err.name, inner: (err.errors ?? []).map((x) => String((x as Error)?.message ?? x)).slice(0, 3), stack: (err.stack ?? "").split("\n").slice(0, 4).join(" | ") } : {}),
+        };
       }
     };
     await step("instruments", async () => {

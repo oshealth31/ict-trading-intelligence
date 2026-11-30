@@ -43,6 +43,8 @@ export interface CalendarDeps {
   valuesMaxAgeMs?: number;
   /** After a failed download, wait this long before trying again. */
   retryAfterMs?: number;
+  /** Added to the User-Agent; official data sites ask automated clients for a contact. */
+  contactEmail?: string;
 }
 
 /** Identifies the app to the agencies, as their access policies ask. */
@@ -105,7 +107,8 @@ export function createCalendarService(deps: CalendarDeps) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 15_000);
     try {
-      const res = await doFetch(url, { ...init, headers: { "User-Agent": USER_AGENT, ...(init?.headers ?? {}) }, signal: ctrl.signal });
+      const ua = deps.contactEmail ? `${USER_AGENT.slice(0, -1)}; ${deps.contactEmail})` : USER_AGENT;
+      const res = await doFetch(url, { ...init, headers: { "User-Agent": ua, Accept: "text/calendar, application/json, */*", ...(init?.headers ?? {}) }, signal: ctrl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.text();
     } finally {

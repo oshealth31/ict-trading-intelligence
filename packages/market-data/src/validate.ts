@@ -7,7 +7,20 @@ import type { Candle, ValidationIssue, ValidationReport } from "./types";
  * markets close (Forex weekends), so a gap is information, not an error,
  * and is never filled with invented prices.
  */
-export function validateCandles(input: Candle[], secondsPerBar: number, opts: { checkAlignment?: boolean } = {}): { candles: Candle[]; report: ValidationReport } {
+/**
+ * True when a gap lies entirely inside the Forex weekend close: Friday 20:00 UTC
+ * to Monday 00:00 UTC (covers both the summer and winter close and open times).
+ */
+export function withinForexWeekend(from: number, to: number): boolean {
+  const d = new Date(from * 1000);
+  const day = d.getUTCDay(); // 0 Sun … 5 Fri, 6 Sat
+  const daysBackToFri = (day + 2) % 7; // Fri→0, Sat→1, Sun→2, Mon→3 …
+  const fri = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - daysBackToFri, 20) / 1000;
+  const mon = fri + 52 * 3600;
+  return from >= fri && to <= mon;
+}
+
+export function validateCandles(input: Candle[], secondsPerBar: number, opts: { checkAlignment?: boolean; forexWeekends?: boolean } = {}): { candles: Candle[]; report: ValidationReport } {
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
   const out: Candle[] = [];
@@ -38,7 +51,10 @@ export function validateCandles(input: Candle[], secondsPerBar: number, opts: { 
     if (opts.checkAlignment && c.time % secondsPerBar !== 0) {
       warnings.push({ index: i, code: "misaligned", detail: `time ${c.time} not aligned to ${secondsPerBar}s` });
     }
-    if (prev && c.time - prev.time > secondsPerBar) {
+    // The Forex weekend close is expected, not a data problem. For daily bars the
+    // missing Saturday/Sunday bars sit between Friday and Monday opens.
+    const weekendGap = opts.forexWeekends && prev && (secondsPerBar >= 86400 ? withinForexWeekend(prev.time + secondsPerBar - 4 * 3600, c.time) : withinForexWeekend(prev.time + secondsPerBar, c.time));
+    if (prev && c.time - prev.time > secondsPerBar && !weekendGap) {
       const missing = Math.round((c.time - prev.time) / secondsPerBar) - 1;
       warnings.push({ index: i, code: "gap", detail: `${missing} bar(s) missing before ${new Date(c.time * 1000).toISOString()}` });
     }

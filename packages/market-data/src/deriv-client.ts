@@ -326,7 +326,7 @@ export class DerivClient implements MarketDataProvider {
     if (isNative(timeframe)) {
       const g = granularityOf(timeframe);
       const { candles, decimals } = await this.nativeCandles(symbol, g, count, opts.end);
-      const { candles: clean, report } = validateCandles(candles, g);
+      const { candles: clean, report } = validateCandles(candles, g, { forexWeekends: symbol.startsWith("frx") });
       return {
         symbol,
         timeframe,
@@ -341,7 +341,7 @@ export class DerivClient implements MarketDataProvider {
     // Weekly / monthly: aggregate from daily candles.
     const daysNeeded = Math.min(MAX_COUNT, count * (timeframe === "W" ? 7 : 31) + 31);
     const { candles: daily, decimals } = await this.nativeCandles(symbol, 86400, daysNeeded, opts.end);
-    const { candles: cleanDaily, report } = validateCandles(daily, 86400);
+    const { candles: cleanDaily, report } = validateCandles(daily, 86400, { forexWeekends: symbol.startsWith("frx") });
     const marked = markCompleteness(cleanDaily, 86400, now);
     const agg = aggregatedFrom(marked, timeframe, now).slice(-count);
     return { symbol, timeframe, kind: "aggregated", decimals: decimals ?? 5, candles: agg, fetchedAt: this.opts.now(), validation: report };

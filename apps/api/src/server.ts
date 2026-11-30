@@ -49,6 +49,7 @@ const app = buildApp({
   alertsIntervalMs: Number(env.ALERTS_INTERVAL_SECONDS ?? 120) * 1000,
   log: env.NODE_ENV === "production",
   trustProxy: env.TRUST_PROXY ?? "loopback",
+  ...(env.CONTACT_EMAIL ? { contactEmail: env.CONTACT_EMAIL } : {}),
 });
 
 app

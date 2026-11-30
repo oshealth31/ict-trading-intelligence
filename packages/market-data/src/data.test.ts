@@ -107,3 +107,21 @@ describe("aggregation", () => {
     expect(months.map((m) => m.complete)).toEqual([true, false]);
   });
 });
+
+describe("Forex weekend gaps", () => {
+  const bar = (iso: string) => {
+    const t = Date.parse(iso) / 1000;
+    return { time: t, open: 1, high: 1.1, low: 0.9, close: 1, complete: true };
+  };
+  it("does not report the weekend close as missing data, but still reports other gaps", () => {
+    const m5 = [bar("2026-11-27T21:50:00Z"), bar("2026-11-27T21:55:00Z"), bar("2026-11-29T22:05:00Z"), bar("2026-11-30T03:00:00Z")];
+    const fx = validateCandles(m5, 300, { forexWeekends: true }).report.warnings;
+    expect(fx).toHaveLength(1); // the Monday-morning hole is real
+    expect(fx[0]!.detail).toMatch(/2026-11-30T03:00/);
+    expect(validateCandles(m5, 300).report.warnings).toHaveLength(2); // synthetics trade 24/7: a weekend gap is a real gap
+    const daily = [bar("2026-11-26T00:00:00Z"), bar("2026-11-27T00:00:00Z"), bar("2026-11-30T00:00:00Z")];
+    expect(validateCandles(daily, 86400, { forexWeekends: true }).report.warnings).toHaveLength(0);
+    const christmas = [bar("2026-12-24T00:00:00Z"), bar("2026-12-28T00:00:00Z")]; // Thu → Mon: Friday holiday is still reported
+    expect(validateCandles(christmas, 86400, { forexWeekends: true }).report.warnings).toHaveLength(1);
+  });
+});

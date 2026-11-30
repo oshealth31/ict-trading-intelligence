@@ -43,6 +43,8 @@ export interface AppDeps {
   alertsIntervalMs?: number;
   /** Structured request logging (production). */
   log?: boolean;
+  /** Contact address added to the User-Agent for official data sites. */
+  contactEmail?: string;
   /** Trusted proxy addresses (see trustProxy). */
   trustProxy?: string;
   /** Requests per minute per client before 429 (all routes). */
@@ -77,7 +79,7 @@ export function buildApp(deps: AppDeps) {
   const limiter = new LoginLimiter();
   let instrumentsRefreshedAt = 0;
   const loadSeries = createSeriesLoader(deps.provider, deps.store, { cacheMs: deps.seriesCacheMs ?? 20_000 });
-  const calendar = createCalendarService({ store: deps.store, now, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+  const calendar = createCalendarService({ store: deps.store, now, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.contactEmail ? { contactEmail: deps.contactEmail } : {}) });
   const risk = createRiskService(deps.store, loadSeries, now, (actor) => calendar.newsContext(actor));
   const channels = [inAppChannel, ...(deps.channels ?? [])];
   const alerts = createAlertService({
@@ -784,7 +786,7 @@ export function buildApp(deps: AppDeps) {
       });
       await step("calendar", async () => {
         const c = await calendar.all(actor);
-        return { events: c.events.length, sources: c.sources.map((x) => `${x.key}:${x.state}`) };
+        return { events: c.events.length, sources: c.sources.map((x) => (x.state === "live" || x.state === "schedule" ? `${x.key}:${x.state}` : `${x.key}:${x.state} (${x.detail})`)) };
       });
     }
     out.memoryMb = Math.round(process.memoryUsage().rss / 1048576);

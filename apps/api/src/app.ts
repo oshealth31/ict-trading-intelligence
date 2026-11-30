@@ -769,6 +769,25 @@ export function buildApp(deps: AppDeps) {
       const forex = list.filter((i) => i.market === "forex");
       return { forex: forex.length, supportedForex: forex.filter((i) => i.forexSymbol).map((i) => i.forexSymbol).sort(), deriv: list.filter((i) => i.market === "deriv").length, derivSample: list.filter((i) => i.market === "deriv").slice(0, 6).map((i) => i.apiSymbol) };
     });
+    // Research (Deriv Stage A): the real active_symbols fields and the synthetic catalogue.
+    const raw = (deps.provider as unknown as { rawActiveSymbols?: (m: "brief" | "full") => Promise<Array<Record<string, unknown>>> }).rawActiveSymbols;
+    if (raw) {
+      for (const mode of ["brief", "full"] as const) {
+        await step(`active_symbols ${mode}`, async () => {
+          const items = await raw.call(deps.provider, mode);
+          const synth = items.filter((i) => String(i.market ?? "").includes("synthetic"));
+          const keys = [...new Set(items.flatMap((i) => Object.keys(i)))].sort();
+          const markets = [...new Set(items.map((i) => `${i.market}/${i.submarket}`))].sort();
+          return {
+            count: items.length,
+            keys,
+            markets,
+            example: synth[0] ?? items[0] ?? null,
+            ...(mode === "brief" ? { synthetics: synth.map((i) => [i.underlying_symbol ?? i.symbol, i.underlying_symbol_name ?? i.display_name, i.submarket, i.pip_size ?? i.pip, i.exchange_is_open, i.is_trading_suspended]) } : {}),
+          };
+        });
+      }
+    }
     for (const [sym, tf] of [["frxEURUSD", "5M"], ["R_75", "1M"], ["frxEURUSD", "W"]] as const) {
       await step(`candles ${sym} ${tf}`, async () => {
         const c = await deps.provider.getCandles(sym, tf, { count: 300 });

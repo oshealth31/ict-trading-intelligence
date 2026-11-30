@@ -275,6 +275,12 @@ export class DerivClient implements MarketDataProvider {
 
   // ---------- market data ----------
 
+  /** Raw active_symbols items, for diagnostics and research (no trading data). */
+  async rawActiveSymbols(mode: "brief" | "full" = "brief"): Promise<Array<Record<string, unknown>>> {
+    const msg = await this.request({ active_symbols: mode });
+    return (msg.active_symbols ?? []) as Array<Record<string, unknown>>;
+  }
+
   async discoverInstruments(): Promise<DiscoveredInstrument[]> {
     const msg = await this.request({ active_symbols: "brief" });
     return classifyActiveSymbols(msg.active_symbols ?? []);
